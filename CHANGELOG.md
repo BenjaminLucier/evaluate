@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/BenjaminLucier/evaluate/compare/v0.0.6...v0.0.7) - 2026-12-08
+
+### Added
+
+- [**breaking**] give scorers a context and let them skip cases ([#13](https://github.com/BenjaminLucier/evaluate/pull/13))
+
 ## [0.0.6](https://github.com/BenjaminLucier/evaluate/compare/v0.0.5...v0.0.6) - 2026-12-08
 
 ### Added
