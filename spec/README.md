@@ -9,3 +9,4 @@ Evaluation harness for LLM applications and agents.
 - [Scoring](scoring.md): what a score is, the built-in scorers and your own
 - [Judging with a model](judging.md): rubrics, judges and how a verdict is read
 - [Reports](reports.md): the mean, the pass rate and the failing cases
+- [Datasets and saved reports](json.md): cases from JSONL, and reports to and from JSON

@@ -26,6 +26,11 @@ pub enum Error {
     #[error("more than one case has the id {0:?}")]
     DuplicateCaseId(String),
 
+    /// JSON couldn't be read or written. The cause is the error's
+    /// [`source`](std::error::Error::source). Only the `json` feature's methods return this.
+    #[error("the JSON could not be read or written")]
+    Json(#[source] Box<dyn std::error::Error + Send + Sync>),
+
     /// A score's value was NaN or outside `0.0..=1.0`.
     #[error("score {0} is not between 0 and 1")]
     ScoreOutOfRange(f64),
