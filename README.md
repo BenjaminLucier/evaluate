@@ -1,0 +1,70 @@
+# evaluate
+
+Evaluation harness for LLM applications and agents.
+
+[API docs](https://docs.rs/evaluate) ·
+[How it behaves](https://github.com/BenjaminLucier/evaluate/tree/main/spec) · [Changelog](CHANGELOG.md)
+
+> **Status:** experimental, `0.0.x`. Every release may break the API.
+
+Give it cases, the thing you're testing and some scorers. It runs each case, scores each output and
+reports the mean, the pass rate and the cases that failed.
+
+## Scope
+
+- **Cases** with an input, an optional expected value and tags.
+- **Subjects:** any async closure or function, or your own type through the `Subject` trait.
+- **Scorers:** `ExactMatch`, `Contains`, and your own through the `Scorer` trait.
+- **Trials:** run each case several times, because models don't answer the same way twice.
+- **Reports** to print or to read from code.
+
+The crate does no I/O, brings no async runtime and has one dependency, `thiserror`. Calling a model
+is your subject's job, so any provider works.
+
+## Example
+
+```rust
+use evaluate::{Case, Contains, Eval, Report};
+
+async fn capitals() -> Report {
+    let cases = [
+        Case::new("france", "What is the capital of France?").with_expected("Paris"),
+        Case::new("japan", "What is the capital of Japan?").with_expected("Tokyo"),
+    ];
+
+    // Call your model here.
+    let subject = async |_question: &&str| Ok("It is Paris.");
+
+    Eval::new(cases, subject).scorer(Contains).trials(3).run().await
+}
+```
+
+Await it on any runtime and print the report:
+
+```text
+contains: mean 0.500, passed 3/6 (50.0%)
+  failing: japan
+```
+
+## Roadmap
+
+- JSONL datasets
+- LLM-as-judge scoring through a provider-agnostic `Judge` trait
+- Running cases concurrently
+- Comparing a report with a baseline
+- `evaluate-cli`
+- Adapters for rig and ADK
+
+## Minimum Rust version
+
+Rust 1.85.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this project by you, as defined in the
+Apache-2.0 license, shall be dual licensed as above, without any additional
+terms or conditions.

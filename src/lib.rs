@@ -1,0 +1,79 @@
+//! Evaluation harness for LLM applications and agents.
+//!
+//! An [`Eval`] runs a [`Subject`] (the prompt, chain or agent under test) on a list of [`Case`]s,
+//! has each [`Scorer`] judge every output, and sums up the [`Score`]s in a [`Report`].
+//!
+//! The crate does no I/O and brings no async runtime: await [`Eval::run`] on whichever one you use.
+//!
+//! # Example
+//!
+//! ```
+//! use evaluate::{Case, Contains, Error, Eval, ExactMatch};
+//!
+//! # fn block_on<F: Future>(future: F) -> F::Output {
+//! #     let mut future = std::pin::pin!(future);
+//! #     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+//! #     loop {
+//! #         if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+//! #             return output;
+//! #         }
+//! #     }
+//! # }
+//! # block_on(async {
+//! let cases = vec![
+//!     Case::new("france", "What is the capital of France?").with_expected("Paris"),
+//!     Case::new("japan", "What is the capital of Japan?").with_expected("Tokyo"),
+//!     Case::new("atlantis", "What is the capital of Atlantis?").with_expected("unknown"),
+//! ];
+//!
+//! // Stands in for a call to a model.
+//! let subject = async |question: &&str| {
+//!     if question.contains("France") {
+//!         Ok("Paris")
+//!     } else if question.contains("Japan") {
+//!         Ok("It is Tokyo.")
+//!     } else {
+//!         Err(Error::subject("the model timed out"))
+//!     }
+//! };
+//!
+//! let report = Eval::new(cases, subject)
+//!     .scorer(ExactMatch)
+//!     .scorer(Contains)
+//!     .run()
+//!     .await;
+//!
+//! assert_eq!(
+//!     report.to_string(),
+//!     "\
+//! exact_match: mean 0.333, passed 1/3 (33.3%)
+//!   failing: japan, atlantis
+//! contains: mean 0.667, passed 2/3 (66.7%)
+//!   failing: atlantis"
+//! );
+//! # });
+//! ```
+
+#![deny(missing_docs)]
+
+mod case;
+mod error;
+mod eval;
+mod report;
+mod score;
+mod scorer;
+mod scorers;
+mod subject;
+
+pub use case::Case;
+pub use error::Error;
+pub use eval::Eval;
+pub use report::{Failure, Report, ScorerReport};
+pub use score::Score;
+pub use scorer::{Contains, ExactMatch, Scorer};
+pub use subject::Subject;
+
+/// Compiles the README's example.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

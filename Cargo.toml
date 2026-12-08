@@ -1,0 +1,38 @@
+[package]
+name = "evaluate"
+version = "0.0.1"
+edition = "2024"
+# Async closures and `AsyncFn` (1.85). The MSRV job checks it; raised only in its own commit.
+rust-version = "1.85"
+description = "Evaluation harness for LLM applications and agents."
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/BenjaminLucier/evaluate"
+keywords = ["llm", "evals", "evaluation", "ai", "testing"]
+categories = ["development-tools::testing", "science"]
+# The package is the library, its tests, the README, the changelog and the licences.
+exclude = [
+    "/.github",
+    "/CODE_OF_CONDUCT.md",
+    "/CONTRIBUTING.md",
+    "/SECURITY.md",
+    "/deny.toml",
+    "/justfile",
+    "/release-plz.toml",
+    "/spec",
+]
+
+[dependencies]
+thiserror = "2.0.21"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+# Flags nearly every getter and constructor; `#[must_use]` goes where dropping the value
+# is a real bug (builders, guards, `Result`-like types), by judgment, not by count.
+must_use_candidate = "allow"
