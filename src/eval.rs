@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::error::Error as _;
 use std::time::Instant;
 
+use crate::concurrent::run_all;
 use crate::scorers::Scorers;
 use crate::{Case, Error, Report, Run, Scorer, Subject};
 
@@ -15,6 +16,7 @@ pub struct Eval<I, E, S, K = ()> {
     subject: S,
     scorers: K,
     trials: usize,
+    concurrency: usize,
 }
 
 impl<I, E, S: Subject<I>> Eval<I, E, S> {
@@ -25,6 +27,7 @@ impl<I, E, S: Subject<I>> Eval<I, E, S> {
             subject,
             scorers: (),
             trials: 1,
+            concurrency: 1,
         }
     }
 }
@@ -40,6 +43,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             subject: self.subject,
             scorers: (self.scorers, scorer),
             trials: self.trials,
+            concurrency: self.concurrency,
         }
     }
 
@@ -50,7 +54,25 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         self
     }
 
-    /// Runs every trial of every case, one at a time and in order, and reports the results.
+    /// Has up to `limit` runs going at once instead of one. 0 counts as 1.
+    ///
+    /// A run is one trial of one case, from calling the subject to the last scorer's verdict, and
+    /// its scorers take turns. So if the subject and the scorers each make one model call at a
+    /// time, `limit` is also the most calls in flight.
+    ///
+    /// All runs share the task that awaits [`run`](Self::run). Their waiting overlaps but their
+    /// computing doesn't, so a subject that blocks or computes for long should move that work to
+    /// another thread.
+    pub fn concurrency(mut self, limit: usize) -> Self {
+        self.concurrency = limit.max(1);
+        self
+    }
+
+    /// Runs every trial of every case and reports the results.
+    ///
+    /// Runs start in order: all the trials of the first case, then the next case. They go one at a
+    /// time unless [`concurrency`](Self::concurrency) says otherwise, and the report keeps their
+    /// order either way.
     ///
     /// When the subject or a scorer returns an error, the report counts it apart from the scores
     /// and the eval carries on.
@@ -73,28 +95,38 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         self.scorers.names(&mut names);
         let mut report = Report::new(names);
 
-        for case in &self.cases {
-            for trial in 1..=self.trials {
-                let start = Instant::now();
-                let result = self.subject.run(&case.input).await;
-                let duration = start.elapsed();
-
-                let result = match result {
-                    Ok(output) => {
-                        let mut scores = Vec::with_capacity(report.scorers().len());
-                        self.scorers.score(case, &output, &mut scores).await;
-                        let scores = scores
-                            .into_iter()
-                            .map(|score| score.map_err(|error| describe(&error)))
-                            .collect();
-                        Ok((output, scores))
-                    }
-                    Err(error) => Err(describe(&error)),
-                };
-                report.record(Run::new(case.id.clone(), trial, duration, result));
-            }
+        let runs = self
+            .cases
+            .iter()
+            .flat_map(|case| (1..=self.trials).map(move |trial| (case, trial)))
+            .map(|(case, trial)| self.run_once(case, trial));
+        for run in run_all(runs, self.concurrency).await {
+            report.record(run);
         }
         Ok(report)
+    }
+
+    async fn run_once(&self, case: &Case<I, E>, trial: usize) -> Run<S::Output>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
+        let start = Instant::now();
+        let result = self.subject.run(&case.input).await;
+        let duration = start.elapsed();
+
+        let result = match result {
+            Ok(output) => {
+                let mut scores = Vec::new();
+                self.scorers.score(case, &output, &mut scores).await;
+                let scores = scores
+                    .into_iter()
+                    .map(|score| score.map_err(|error| describe(&error)))
+                    .collect();
+                Ok((output, scores))
+            }
+            Err(error) => Err(describe(&error)),
+        };
+        Run::new(case.id.clone(), trial, duration, result)
     }
 }
 

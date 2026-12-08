@@ -16,6 +16,7 @@ reports the mean, the pass rate and the cases that failed.
 - **Subjects:** any async closure or function, or your own type through the `Subject` trait.
 - **Scorers:** `ExactMatch`, `Contains`, and your own through the `Scorer` trait.
 - **Trials:** run each case several times, because models don't answer the same way twice.
+- **Concurrency:** have several runs going at once, up to a limit you set.
 - **Reports** to print or to read from code, with the output and scores of every run. Errors, such
   as timeouts, are counted apart from wrong answers.
 
@@ -36,7 +37,7 @@ async fn capitals() -> Result<Report<&'static str>, Error> {
     // Call your model here.
     let subject = async |_question: &&str| Ok("It is Paris.");
 
-    Eval::new(cases, subject).scorer(Contains).trials(3).run().await
+    Eval::new(cases, subject).scorer(Contains).trials(3).concurrency(4).run().await
 }
 ```
 
@@ -51,7 +52,6 @@ contains: mean 0.500, passed 3/6 (50.0%)
 
 - JSONL datasets
 - LLM-as-judge scoring through a provider-agnostic `Judge` trait
-- Running cases concurrently
 - Comparing a report with a baseline
 - `evaluate-cli`
 - Adapters for rig and ADK

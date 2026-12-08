@@ -44,7 +44,8 @@ impl<O> Report<O> {
         &self.scorers
     }
 
-    /// Every trial of every case, in the order they ran.
+    /// Every trial of every case: all the trials of the first case, then the next case, even if
+    /// they finished in another order.
     pub fn runs(&self) -> &[Run<O>] {
         &self.runs
     }
@@ -100,7 +101,9 @@ impl<O> Run<O> {
         self.trial
     }
 
-    /// How long the subject took. Scoring isn't included.
+    /// How long the subject took, without scoring. With
+    /// [`concurrency`](crate::Eval::concurrency), that can include time spent waiting for other
+    /// runs to let it continue.
     pub fn duration(&self) -> Duration {
         self.duration
     }
@@ -196,25 +199,25 @@ impl ScorerReport {
         self.per_run(as_f64(self.passed))
     }
 
-    /// Every scored run that failed, in the order they ran.
+    /// Every scored run that failed, in the order of [`Report::runs`].
     pub fn failures(&self) -> &[Failure] {
         &self.failures
     }
 
     /// Every run with no score because the subject or this scorer returned an error, in the order
-    /// they ran.
+    /// of [`Report::runs`].
     pub fn errors(&self) -> &[ErroredRun] {
         &self.errors
     }
 
-    /// The ids of the cases that failed at least one trial, each listed once, in the order they
-    /// ran.
+    /// The ids of the cases that failed at least one trial, each listed once, in the order of the
+    /// eval's cases.
     pub fn failing_cases(&self) -> Vec<&str> {
         distinct(self.failures.iter().map(Failure::case_id))
     }
 
     /// The ids of the cases with an error in at least one trial, each listed once, in the order
-    /// they ran. A case can be here and in [`failing_cases`](Self::failing_cases).
+    /// of the eval's cases. A case can be here and in [`failing_cases`](Self::failing_cases).
     pub fn errored_cases(&self) -> Vec<&str> {
         distinct(self.errors.iter().map(ErroredRun::case_id))
     }
@@ -303,7 +306,7 @@ impl ErroredRun {
     }
 }
 
-/// Each id once. A case's trials run back to back, so its repeats are neighbours.
+/// Each id once. Runs are recorded case by case, so an id's repeats are neighbours.
 fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut ids: Vec<_> = ids.collect();
     ids.dedup();

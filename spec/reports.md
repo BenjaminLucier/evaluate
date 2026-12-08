@@ -15,7 +15,8 @@ errors. Both name the case and the trial. A failure has a reason when the scorer
 a report shows the numbers and the ids of the failing cases and the cases with errors.
 
 ## Rules
-- Runs are listed in the order they ran. Trials count from 1.
+- Runs are listed case by case and trial by trial, whatever order they finished in. Trials count
+  from 1.
 - Scorers are listed in the order they were added.
 - A run is an error for a scorer when the subject or that scorer returned an error.
 - Errors are left out of n, the mean, the pass rate and the failures.
