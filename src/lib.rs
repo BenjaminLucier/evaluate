@@ -60,6 +60,7 @@
 #![deny(missing_docs)]
 
 mod case;
+mod concurrent;
 mod error;
 mod eval;
 mod report;

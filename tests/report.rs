@@ -5,7 +5,7 @@ mod common;
 use std::cell::{Cell, RefCell};
 use std::future::ready;
 
-use common::block_on;
+use common::{block_on, wait};
 use evaluate::{Case, Contains, Error, Eval, ExactMatch, Failure, Report, Score, Scorer, Subject};
 
 /// Uses the output as the score; 0.5 and up passes. An output outside 0 to 1 is an error.
@@ -251,14 +251,19 @@ fn the_summary_counts_errors_apart_from_failures() {
 
 #[test]
 fn an_eval_can_be_spawned_on_a_multithreaded_runtime() {
-    fn assert_send<T: Send>(value: T) -> T {
+    fn assert_send<T: Send + 'static>(value: T) -> T {
         value
     }
-    let cases = [Case::new("a", String::from("a")).with_expected("a")];
-    let subject = async |input: &String| Ok(input.clone());
+    let cases = [Case::new("a", String::from("a")).with_expected("model: a")];
+    let client = String::from("model");
+    let subject = async move |input: &String| {
+        wait(1).await;
+        Ok(format!("{client}: {input}"))
+    };
     let eval = Eval::new(cases, subject)
         .scorer(ExactMatch)
-        .scorer(Contains);
+        .scorer(Contains)
+        .concurrency(2);
     let report = block_on(assert_send(eval.run())).unwrap();
     assert_eq!(report.scorers()[0].pass_rate(), Some(1.0));
 }
