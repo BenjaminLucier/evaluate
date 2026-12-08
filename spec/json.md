@@ -17,13 +17,15 @@ report.
 - An input or expected value can be any type that serde can read.
 - Blank lines in a dataset are skipped.
 - The first bad case stops the reading, and the error names its line.
-- A report reads back with the same runs, outputs, durations, scores, reasons and errors.
-- A saved report is refused if a score is outside 0 to 1, a run has more or fewer scores than there
-  are scorers, or two scorers share a name.
+- A report reads back with the same runs, outputs, durations, scores, reasons, errors
+  and metadata.
+- A saved report is refused if a score is outside 0 to 1, a run has more or fewer outcomes than
+  there are scorers, a case's runs aren't together, or two scorers share a name.
+- A saved report has a format version. A report with another version, or none, is refused.
 
 ## Not obvious
 - Unknown fields are refused because a misspelt `expected` would otherwise be a case without one.
 - The crate reads from a reader and writes to a writer. Opening files stays with the caller.
 - The mean and the pass rate aren't saved. They're added up again from the runs, so they can't
   disagree with them.
-- The format can change with any `0.0.x` release.
+- The format can change with any `0.0.x` release. There is no conversion: run the eval again.

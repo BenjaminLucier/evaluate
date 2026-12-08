@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use crate::report::as_f64;
-use crate::{Report, ScorerReport};
+use crate::{Outcome, Report, ScorerReport};
 
 /// How many times the permutation test reshuffles the scores.
 const SHUFFLES: usize = 10_000;
@@ -49,7 +49,21 @@ impl<O> Report<O> {
                 )
             })
             .collect();
-        Comparison { scorers }
+        let keys: BTreeSet<_> = baseline
+            .metadata()
+            .keys()
+            .chain(self.metadata().keys())
+            .collect();
+        let metadata = keys
+            .into_iter()
+            .map(|key| MetadataChange {
+                key: key.clone(),
+                before: baseline.metadata().get(key).cloned(),
+                after: self.metadata().get(key).cloned(),
+            })
+            .filter(|change| change.before != change.after)
+            .collect();
+        Comparison { metadata, scorers }
     }
 }
 
@@ -62,10 +76,16 @@ fn index_of<O>(report: &Report<O>, scorer: &str) -> Option<usize> {
 /// Its [`Display`](fmt::Display) output is a summary to print.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
+    metadata: Vec<MetadataChange>,
     scorers: Vec<ScorerComparison>,
 }
 
 impl Comparison {
+    /// What differs between the two reports' [metadata](Report::metadata), in order of the keys.
+    pub fn metadata_changes(&self) -> &[MetadataChange] {
+        &self.metadata
+    }
+
     /// Each scorer's comparison: the report's scorers in order, then any that only the baseline
     /// has.
     pub fn scorers(&self) -> &[ScorerComparison] {
@@ -75,6 +95,11 @@ impl Comparison {
 
 impl fmt::Display for Comparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for MetadataChange { key, before, after } in &self.metadata {
+            let [before, after] =
+                [before, after].map(|value| value.as_deref().unwrap_or("not set"));
+            writeln!(f, "metadata {key}: {before} -> {after}")?;
+        }
         if self.scorers.is_empty() {
             return f.write_str("no scorers");
         }
@@ -85,6 +110,31 @@ impl fmt::Display for Comparison {
             write!(f, "{scorer}")?;
         }
         Ok(())
+    }
+}
+
+/// A [metadata](Report::metadata) key whose value differs between two reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataChange {
+    key: String,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+impl MetadataChange {
+    /// The key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The baseline's value, if it has one.
+    pub fn before(&self) -> Option<&str> {
+        self.before.as_deref()
+    }
+
+    /// The report's value, if it has one.
+    pub fn after(&self) -> Option<&str> {
+        self.after.as_deref()
     }
 }
 
@@ -102,8 +152,8 @@ pub enum Verdict {
 
 /// One scorer's change from the baseline.
 ///
-/// The means here give every compared case the same weight and leave out the other cases, so they
-/// can differ from [`ScorerReport::mean`](crate::ScorerReport::mean).
+/// The means here leave out the cases that weren't compared. Apart from that, they are
+/// [`ScorerReport::mean`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScorerComparison {
     name: String,
@@ -244,8 +294,9 @@ impl ScorerComparison {
         &self.better
     }
 
-    /// The ids of the cases that one of the reports has no score for: the case is new or gone, the
-    /// scorer is, or every trial ended in an error.
+    /// The ids of the cases that the scorer applies to in at least one report, but that don't have
+    /// a score in both: the case is new or gone, the scorer is, it skips the case in one of them,
+    /// or every trial ended in an error.
     pub fn uncompared_cases(&self) -> &[String] {
         &self.uncompared
     }
@@ -285,7 +336,8 @@ impl fmt::Display for ScorerComparison {
     }
 }
 
-/// One scorer's scores for each case, in the report's order. A case without any is there too.
+/// One scorer's scores for each case it applies to, in the report's order. A case with nothing but
+/// errors is there too, without any.
 struct ByCase<'a> {
     cases: Vec<(&'a str, Vec<f64>)>,
     index: HashMap<&'a str, usize>,
@@ -301,19 +353,25 @@ impl ByCase<'_> {
     }
 }
 
-/// The scores of the scorer at index `scorer`, or every case with no scores for `None`.
+/// The scores of the scorer at index `scorer`. `None` is a scorer the report doesn't have.
 fn scores_by_case<O>(report: &Report<O>, scorer: Option<usize>) -> ByCase<'_> {
     let mut by_case = ByCase {
         cases: Vec::new(),
         index: HashMap::new(),
     };
+    let Some(scorer) = scorer else {
+        return by_case;
+    };
     for run in report.runs() {
+        let outcome = &run.outcomes()[scorer];
+        if *outcome == Outcome::Skipped {
+            continue;
+        }
         let index = *by_case.index.entry(run.case_id()).or_insert_with(|| {
             by_case.cases.push((run.case_id(), Vec::new()));
             by_case.cases.len() - 1
         });
-        // A run whose subject failed has no scores.
-        if let Some(Ok(score)) = scorer.and_then(|scorer| run.scores().get(scorer)) {
+        if let Some(score) = outcome.score() {
             by_case.cases[index].1.push(score.value());
         }
     }

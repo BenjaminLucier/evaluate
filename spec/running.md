@@ -29,4 +29,4 @@ output or an error. It can be an async closure, an async function or a type of y
 - One at a time is the default because providers limit how fast they can be called.
 - All runs share one task, so the crate needs no runtime and the subject doesn't have to be
   thread-safe. Waiting overlaps, computing doesn't.
-- Nothing reads tags yet.
+- Tags do nothing on their own. They are there for choosing which cases a scorer applies to.

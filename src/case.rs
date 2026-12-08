@@ -22,7 +22,8 @@ pub struct Case<I, E = ()> {
     pub input: I,
     /// What a good output looks like, for the scorers that need it.
     pub expected: Option<E>,
-    /// Labels for grouping cases. Nothing in the crate reads them yet.
+    /// Labels for grouping cases, for example to choose which ones a scorer applies to with
+    /// [`when`](crate::when).
     pub tags: Vec<String>,
 }
 

@@ -7,7 +7,9 @@ use std::collections::VecDeque;
 use std::future::ready;
 
 use common::block_on;
-use evaluate::{Case, Error, Eval, Report, Score, Scorer, ScorerComparison, Verdict};
+use evaluate::{
+    Case, Context, Error, Eval, Report, Score, Scorer, ScorerComparison, Verdict, when,
+};
 
 /// Uses the output as the score, under any name.
 struct Graded(&'static str);
@@ -17,8 +19,8 @@ impl<I, E> Scorer<I, f64, E> for Graded {
         self.0
     }
 
-    fn score(&self, _: &Case<I, E>, output: &f64) -> impl Future<Output = Result<Score, Error>> {
-        ready(Score::new(*output, *output >= 0.5))
+    fn score(&self, run: Context<'_, I, f64, E>) -> impl Future<Output = Result<Score, Error>> {
+        ready(Score::new(*run.output, *run.output >= 0.5))
     }
 }
 
@@ -216,5 +218,53 @@ fn the_summary_shows_the_means_the_verdict_and_the_cases() {
     assert!(
         worse.starts_with("graded: mean 1.000 -> 0.000, worse (p = 0.00"),
         "{worse}"
+    );
+}
+
+#[test]
+fn a_case_is_uncompared_only_if_the_scorer_applies_to_it_in_one_of_the_reports() {
+    let run = |skipped: &'static [&'static str]| {
+        let cases = ["a", "b", "c"].map(|id| Case::<()>::new(id, ()));
+        let applies = move |case: &Case<()>| !skipped.contains(&case.id.as_str());
+        let subject = async |(): &()| Ok(1.0);
+        let eval = Eval::new(cases, subject).scorer(when(applies, Graded("graded")));
+        block_on(eval.run()).unwrap()
+    };
+    let comparison = run(&["b"]).compare(&run(&["b", "c"]));
+    let graded = &comparison.scorers()[0];
+    assert_eq!(graded.cases(), 1);
+    assert_eq!(graded.uncompared_cases(), ["c"]);
+}
+
+#[test]
+fn metadata_that_differs_is_listed_first() {
+    let run = |metadata: &[(&str, &str)]| {
+        let subject = async |(): &()| Ok(1.0);
+        let mut eval = Eval::new([Case::<()>::new("a", ())], subject);
+        for (key, value) in metadata {
+            eval = eval.metadata(*key, *value);
+        }
+        block_on(eval.run()).unwrap()
+    };
+    let before = run(&[("model", "small"), ("dataset", "v1"), ("judge", "x")]);
+    let after = run(&[("model", "large"), ("dataset", "v1"), ("prompt", "v2")]);
+    let comparison = after.compare(&before);
+    let changes: Vec<_> = comparison
+        .metadata_changes()
+        .iter()
+        .map(|change| (change.key(), change.before(), change.after()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("judge", Some("x"), None),
+            ("model", Some("small"), Some("large")),
+            ("prompt", None, Some("v2")),
+        ]
+    );
+    assert_eq!(
+        comparison.to_string(),
+        "metadata judge: x -> not set\nmetadata model: small -> large\n\
+         metadata prompt: not set -> v2\nno scorers"
     );
 }

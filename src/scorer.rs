@@ -1,13 +1,13 @@
 use std::future::ready;
 
-use crate::{Case, Error, Score};
+use crate::{Case, Context, Error, Score};
 
 const NO_EXPECTED: &str = "the case has no expected value";
 
 /// Judges outputs of type `O` for cases of type [`Case<I, E>`](Case).
 ///
 /// ```
-/// use evaluate::{Case, Error, Score, Scorer};
+/// use evaluate::{Context, Error, Score, Scorer};
 ///
 /// /// Passes outputs of at most this many bytes.
 /// struct MaxLen(usize);
@@ -17,11 +17,12 @@ const NO_EXPECTED: &str = "the case has no expected value";
 ///         "max_len"
 ///     }
 ///
-///     async fn score(&self, _case: &Case<I, E>, output: &String) -> Result<Score, Error> {
-///         Ok(if output.len() <= self.0 {
+///     async fn score(&self, context: Context<'_, I, String, E>) -> Result<Score, Error> {
+///         let len = context.output.len();
+///         Ok(if len <= self.0 {
 ///             Score::pass()
 ///         } else {
-///             Score::fail(format!("{} bytes, over the limit of {}", output.len(), self.0))
+///             Score::fail(format!("{len} bytes, over the limit of {}", self.0))
 ///         })
 ///     }
 /// }
@@ -29,6 +30,14 @@ const NO_EXPECTED: &str = "the case has no expected value";
 pub trait Scorer<I, O, E> {
     /// Names the scorer in the report. No two scorers of an eval can share one.
     fn name(&self) -> &str;
+
+    /// Whether the scorer has anything to say about `case`. If not, the case's runs are skipped:
+    /// they are counted on their own and left out of this scorer's numbers.
+    ///
+    /// Every case applies by default. [`when`] sets this for a scorer that already exists.
+    fn applies_to(&self, _case: &Case<I, E>) -> bool {
+        true
+    }
 
     /// Scores one output.
     ///
@@ -40,7 +49,7 @@ pub trait Scorer<I, O, E> {
         async_fn_in_trait,
         reason = "Subject's futures can't be required to be Send, so neither are these"
     )]
-    async fn score(&self, case: &Case<I, E>, output: &O) -> Result<Score, Error>;
+    async fn score(&self, context: Context<'_, I, O, E>) -> Result<Score, Error>;
 }
 
 /// Passes when the output equals the expected value. A case without one fails.
@@ -55,7 +64,8 @@ where
         "exact_match"
     }
 
-    fn score(&self, case: &Case<I, E>, output: &O) -> impl Future<Output = Result<Score, Error>> {
+    fn score(&self, context: Context<'_, I, O, E>) -> impl Future<Output = Result<Score, Error>> {
+        let Context { case, output, .. } = context;
         ready(Ok(match &case.expected {
             None => Score::fail(NO_EXPECTED),
             Some(expected) if output == expected => Score::pass(),
@@ -77,7 +87,8 @@ where
         "contains"
     }
 
-    fn score(&self, case: &Case<I, E>, output: &O) -> impl Future<Output = Result<Score, Error>> {
+    fn score(&self, context: Context<'_, I, O, E>) -> impl Future<Output = Result<Score, Error>> {
+        let Context { case, output, .. } = context;
         ready(Ok(match &case.expected {
             None => Score::fail(NO_EXPECTED),
             Some(expected) if output.as_ref().contains(expected.as_ref()) => Score::pass(),
@@ -86,5 +97,51 @@ where
                 expected.as_ref()
             )),
         }))
+    }
+}
+
+/// Limits `scorer` to the cases that `applies` is true for. The rest are skipped.
+///
+/// ```
+/// use evaluate::{Case, Contains, Eval, when};
+///
+/// let cases = [
+///     Case::new("france", "What is the capital of France?").with_expected("Paris"),
+///     Case::new("poem", "Write a poem about the sea.").with_tag("creative"),
+/// ];
+/// let subject = async |_: &&str| Ok("Paris");
+///
+/// let eval = Eval::new(cases, subject)
+///     .scorer(when(|case| !case.tags.iter().any(|tag| tag == "creative"), Contains));
+/// ```
+pub fn when<I, E, F, T>(applies: F, scorer: T) -> When<F, T>
+where
+    F: Fn(&Case<I, E>) -> bool,
+{
+    When { applies, scorer }
+}
+
+/// A scorer limited to some cases, made by [`when`]. It keeps the scorer's name.
+#[derive(Debug, Clone, Copy)]
+pub struct When<F, T> {
+    applies: F,
+    scorer: T,
+}
+
+impl<I, O, E, F, T> Scorer<I, O, E> for When<F, T>
+where
+    F: Fn(&Case<I, E>) -> bool,
+    T: Scorer<I, O, E>,
+{
+    fn name(&self) -> &str {
+        self.scorer.name()
+    }
+
+    fn applies_to(&self, case: &Case<I, E>) -> bool {
+        (self.applies)(case) && self.scorer.applies_to(case)
+    }
+
+    async fn score(&self, context: Context<'_, I, O, E>) -> Result<Score, Error> {
+        self.scorer.score(context).await
     }
 }

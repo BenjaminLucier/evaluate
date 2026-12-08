@@ -1,4 +1,4 @@
-use crate::{Case, Error, Score, Scorer};
+use crate::{Case, Context, Outcome, Scorer};
 
 /// The scorers of an [`Eval`](crate::Eval), as nested pairs: `(((), A), B)`.
 ///
@@ -12,20 +12,19 @@ pub trait Scorers<I, O, E> {
     /// Adds each scorer's name to `names`, in the order they were added.
     fn names(&self, names: &mut Vec<String>);
 
-    /// Adds each scorer's verdict or error to `scores`, in the same order.
-    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Result<Score, Error>>);
+    /// Adds each scorer's outcome to `outcomes`, in the same order.
+    async fn score(&self, context: Context<'_, I, O, E>, outcomes: &mut Vec<Outcome>);
+
+    /// The same for a run whose subject failed with `error`, so there is nothing to score.
+    fn fail(&self, case: &Case<I, E>, error: &str, outcomes: &mut Vec<Outcome>);
 }
 
 impl<I, O, E> Scorers<I, O, E> for () {
     fn names(&self, _names: &mut Vec<String>) {}
 
-    async fn score(
-        &self,
-        _case: &Case<I, E>,
-        _output: &O,
-        _scores: &mut Vec<Result<Score, Error>>,
-    ) {
-    }
+    async fn score(&self, _context: Context<'_, I, O, E>, _outcomes: &mut Vec<Outcome>) {}
+
+    fn fail(&self, _case: &Case<I, E>, _error: &str, _outcomes: &mut Vec<Outcome>) {}
 }
 
 impl<I, O, E, Rest, Last> Scorers<I, O, E> for (Rest, Last)
@@ -38,8 +37,24 @@ where
         names.push(self.1.name().to_owned());
     }
 
-    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Result<Score, Error>>) {
-        self.0.score(case, output, scores).await;
-        scores.push(self.1.score(case, output).await);
+    async fn score(&self, context: Context<'_, I, O, E>, outcomes: &mut Vec<Outcome>) {
+        self.0.score(context, outcomes).await;
+        outcomes.push(if self.1.applies_to(context.case) {
+            match self.1.score(context).await {
+                Ok(score) => Outcome::Scored(score),
+                Err(error) => Outcome::Errored(error.describe()),
+            }
+        } else {
+            Outcome::Skipped
+        });
+    }
+
+    fn fail(&self, case: &Case<I, E>, error: &str, outcomes: &mut Vec<Outcome>) {
+        self.0.fail(case, error, outcomes);
+        outcomes.push(if self.1.applies_to(case) {
+            Outcome::Errored(error.to_owned())
+        } else {
+            Outcome::Skipped
+        });
     }
 }

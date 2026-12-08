@@ -20,7 +20,9 @@ mean moves at least as far as it really did.
 - Every compared case weighs the same, however many of its trials were scored.
 - A change is better or worse when its p-value is below 0.05. Anything else is unclear.
 - The same two reports always give the same p-value.
-- A case that only one report has a score for is listed as not compared.
+- A case that the scorer applies to in either report, but that isn't scored in both, is listed as
+  not compared.
+- Metadata that differs between the reports is listed.
 - A scorer that only one report has is listed, with nothing to compare and no verdict.
 
 ## Not obvious
@@ -30,7 +32,8 @@ mean moves at least as far as it really did.
 - Shuffling stays within a case, so a mix of easy and hard cases doesn't drown out a small change.
 - Up to 1 in 20 verdicts is a false alarm when nothing changed. There is no correction for having
   many scorers.
-- Nothing notices when a case keeps its id but its input changes.
+- Nothing notices when a case keeps its id but its input changes. Noting a dataset version in the
+  metadata makes that visible.
 - A check that only looks for "worse" can pass during an outage, since errors are left out and one
   scored trial is enough to compare a case. It should look at the errors and the cases that weren't
   compared too.
