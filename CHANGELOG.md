@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.6](https://github.com/BenjaminLucier/evaluate/compare/v0.0.5...v0.0.6) - 2026-12-08
+
+### Added
+
+- [**breaking**] compare a report with a baseline ([#11](https://github.com/BenjaminLucier/evaluate/pull/11))
+
 ## [0.0.5](https://github.com/BenjaminLucier/evaluate/compare/v0.0.4...v0.0.5) - 2026-12-08
 
 ### Added
