@@ -8,7 +8,7 @@ use std::future::ready;
 use std::io::{self, BufWriter, Write};
 
 use common::block_on;
-use evaluate::{Case, Contains, Error, Eval, ExactMatch, Report, Score, Scorer};
+use evaluate::{Case, Contains, Context, Error, Eval, ExactMatch, Report, Score, Scorer, when};
 
 /// The cause of an [`Error::Json`], as text.
 fn cause<T>(result: Result<T, Error>) -> String {
@@ -27,8 +27,8 @@ impl<I, E> Scorer<I, String, E> for Third {
         "third"
     }
 
-    fn score(&self, _: &Case<I, E>, output: &String) -> impl Future<Output = Result<Score, Error>> {
-        ready(if output == "unscorable" {
+    fn score(&self, run: Context<'_, I, String, E>) -> impl Future<Output = Result<Score, Error>> {
+        ready(if run.output == "unscorable" {
             Err(Error::scorer("no verdict"))
         } else {
             Score::new(1.0 / 3.0, false)
@@ -36,7 +36,8 @@ impl<I, E> Scorer<I, String, E> for Third {
     }
 }
 
-/// A report with passes, fails with and without a reason, a scorer's error and a subject's error.
+/// A report with metadata, passes, fails with and without a reason, a scorer's error, a subject's
+/// error and skipped runs.
 fn report() -> Report<String> {
     let subject = async |input: &&str| match *input {
         "down" => Err(Error::subject("timed out")),
@@ -46,8 +47,9 @@ fn report() -> Report<String> {
         .map(|input| Case::new(input, input).with_expected("Paris"));
     let eval = Eval::new(cases, subject)
         .scorer(ExactMatch)
-        .scorer(Contains)
+        .scorer(when(|case: &Case<&str, &str>| case.id != "down", Contains))
         .scorer(Third)
+        .metadata("model", "small")
         .trials(2);
     block_on(eval.run()).unwrap()
 }
@@ -113,29 +115,61 @@ fn a_saved_report_reads_back_the_same() {
     assert_eq!(Report::read_json(&json[..]).unwrap(), report);
 }
 
+/// A saved report with one scorer, and a run with these outcomes for each case id.
+fn saved(case_ids: &[&str], outcomes: &str) -> String {
+    let runs: Vec<_> = case_ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"{{"case_id": "{id}", "trial": 1, "duration": {{"secs": 1, "nanos": 0}},
+                    "output": {{"ok": "hi"}}, "outcomes": [{outcomes}]}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"version": 1, "metadata": {{}}, "scorers": ["good"], "runs": [{}]}}"#,
+        runs.join(",")
+    )
+}
+
+fn read(json: &str) -> Result<Report<String>, Error> {
+    Report::read_json(json.as_bytes())
+}
+
 #[test]
 fn a_report_that_does_not_add_up_is_refused() {
-    let saved = |scores: &str| {
-        format!(
-            r#"{{"scorers": ["good"], "runs": [{{
-                "case_id": "a", "trial": 1, "duration": {{"secs": 1, "nanos": 0}},
-                "result": {{"ok": {{"output": "hi", "scores": [{scores}]}}}}
-            }}]}}"#
-        )
-    };
-    let read = |scores: &str| Report::<String>::read_json(saved(scores).as_bytes());
-
-    let report = read(r#"{"ok": {"value": 1.0, "passed": true}}"#).unwrap();
+    let pass = r#"{"scored": {"value": 1.0, "passed": true}}"#;
+    let report = read(&saved(&["a", "a", "b"], pass)).unwrap();
     assert_eq!(report.scorers()[0].pass_rate(), Some(1.0));
 
     assert_eq!(
-        cause(read("")),
-        "trial 1 of case \"a\" has 0 scores for 1 scorers"
+        cause(read(&saved(&["a"], ""))),
+        "trial 1 of case \"a\" has 0 outcomes for 1 scorers"
     );
-    let too_high = read(r#"{"ok": {"value": 7.0, "passed": true}}"#);
+    assert_eq!(
+        cause(read(&saved(&["a", "b", "a"], pass))),
+        "the runs of case \"a\" are not together"
+    );
+    let too_high = read(&saved(
+        &["a"],
+        r#"{"scored": {"value": 7.0, "passed": true}}"#,
+    ));
     assert!(matches!(too_high, Err(Error::ScoreOutOfRange(_))));
-    let twice = Report::<String>::read_json(&br#"{"scorers": ["good", "good"], "runs": []}"#[..]);
-    assert!(matches!(twice, Err(Error::DuplicateScorerName(_))));
+    let twice = r#"{"version": 1, "metadata": {}, "scorers": ["good", "good"], "runs": []}"#;
+    assert!(matches!(read(twice), Err(Error::DuplicateScorerName(_))));
+}
+
+#[test]
+fn a_report_in_another_format_is_refused_by_its_version() {
+    assert_eq!(
+        cause(read(r#"{"version": 2, "something": "else"}"#)),
+        "the report has version 2, and this release of evaluate reads version 1"
+    );
+    // As 0.0.6 wrote them.
+    assert_eq!(
+        cause(read(r#"{"scorers": [], "runs": []}"#)),
+        "the report has no version, and this release of evaluate reads version 1"
+    );
 }
 
 #[test]

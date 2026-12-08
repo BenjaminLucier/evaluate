@@ -69,6 +69,7 @@
 mod case;
 mod compare;
 mod concurrent;
+mod context;
 mod error;
 mod eval;
 #[cfg(feature = "json")]
@@ -81,13 +82,14 @@ mod scorers;
 mod subject;
 
 pub use case::Case;
-pub use compare::{Comparison, ScorerComparison, Verdict};
+pub use compare::{Comparison, MetadataChange, ScorerComparison, Verdict};
+pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;
 pub use judge::{Judge, Rubric};
-pub use report::{ErroredRun, Failure, Report, Run, ScorerReport};
+pub use report::{ErroredRun, Failure, Outcome, Report, Run, ScorerReport};
 pub use score::Score;
-pub use scorer::{Contains, ExactMatch, Scorer};
+pub use scorer::{Contains, ExactMatch, Scorer, When, when};
 pub use subject::Subject;
 
 /// Compiles the README's example.

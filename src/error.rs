@@ -50,4 +50,16 @@ impl Error {
     pub fn scorer(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Scorer(cause.into())
     }
+
+    /// The error and everything that caused it, on one line.
+    pub(crate) fn describe(&self) -> String {
+        let mut description = self.to_string();
+        let mut source = std::error::Error::source(self);
+        while let Some(cause) = source {
+            description.push_str(": ");
+            description.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        description
+    }
 }

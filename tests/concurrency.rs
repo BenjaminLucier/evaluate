@@ -5,7 +5,7 @@ mod common;
 use std::cell::{Cell, RefCell};
 
 use common::{block_on, wait};
-use evaluate::{Case, Error, Eval, Run, Score, Scorer};
+use evaluate::{Case, Context, Error, Eval, Run, Score, Scorer};
 
 /// Counts how many are in flight, and the most there have been.
 #[derive(Default)]
@@ -31,7 +31,7 @@ impl<I, O, E> Scorer<I, O, E> for Judge<'_> {
         "judge"
     }
 
-    async fn score(&self, _case: &Case<I, E>, _output: &O) -> Result<Score, Error> {
+    async fn score(&self, _: Context<'_, I, O, E>) -> Result<Score, Error> {
         self.0.wait().await;
         Ok(Score::pass())
     }

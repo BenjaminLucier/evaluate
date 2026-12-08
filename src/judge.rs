@@ -1,6 +1,6 @@
 use std::fmt::{Debug, Write as _};
 
-use crate::{Case, Error, Score, Scorer};
+use crate::{Case, Context, Error, Score, Scorer};
 
 /// A model that answers the questions of a [`Rubric`]. Any provider works.
 ///
@@ -127,8 +127,8 @@ where
         &self.name
     }
 
-    async fn score(&self, case: &Case<I, E>, output: &O) -> Result<Score, Error> {
-        let prompt = self.prompt(case, output);
+    async fn score(&self, context: Context<'_, I, O, E>) -> Result<Score, Error> {
+        let prompt = self.prompt(context.case, context.output);
         verdict(&self.judge.ask(&prompt).await?)
     }
 }

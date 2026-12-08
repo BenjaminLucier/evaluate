@@ -5,13 +5,13 @@ mod common;
 use std::cell::RefCell;
 
 use common::{block_on, wait};
-use evaluate::{Case, Error, Eval, Rubric, Score, Scorer};
+use evaluate::{Case, Context, Error, Eval, Rubric, Score, Scorer};
 
 /// The score a rubric gives when its judge replies with `reply`.
 fn score(reply: &str) -> Result<Score, Error> {
     let judge = async |_: &str| Ok(reply.to_owned());
     let case = Case::<&str>::new("a", "question");
-    block_on(Rubric::new("rubric", "It is good.", judge).score(&case, &"answer"))
+    block_on(Rubric::new("rubric", "It is good.", judge).score(Context::new(&case, &"answer")))
 }
 
 /// The prompt a rubric sends for this case and output.
@@ -21,7 +21,10 @@ fn prompt(case: &Case<&str, &str>, output: &str) -> String {
         prompt.clone_into(&mut sent.borrow_mut());
         Ok(String::from("PASS"))
     };
-    block_on(Rubric::new("rubric", "It names the capital.", judge).score(case, &output)).unwrap();
+    block_on(
+        Rubric::new("rubric", "It names the capital.", judge).score(Context::new(case, &output)),
+    )
+    .unwrap();
     sent.into_inner()
 }
 

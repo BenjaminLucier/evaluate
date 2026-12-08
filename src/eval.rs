@@ -1,10 +1,9 @@
-use std::collections::HashSet;
-use std::error::Error as _;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 use crate::concurrent::run_all;
 use crate::scorers::Scorers;
-use crate::{Case, Error, Report, Run, Scorer, Subject};
+use crate::{Case, Context, Error, Report, Run, Scorer, Subject};
 
 /// An evaluation: the cases, the subject to run on them, and the scorers that judge its outputs.
 ///
@@ -17,6 +16,7 @@ pub struct Eval<I, E, S, K = ()> {
     scorers: K,
     trials: usize,
     concurrency: usize,
+    metadata: BTreeMap<String, String>,
 }
 
 impl<I, E, S: Subject<I>> Eval<I, E, S> {
@@ -28,6 +28,7 @@ impl<I, E, S: Subject<I>> Eval<I, E, S> {
             scorers: (),
             trials: 1,
             concurrency: 1,
+            metadata: BTreeMap::new(),
         }
     }
 }
@@ -44,6 +45,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             scorers: (self.scorers, scorer),
             trials: self.trials,
             concurrency: self.concurrency,
+            metadata: self.metadata,
         }
     }
 
@@ -65,6 +67,14 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     /// another thread.
     pub fn concurrency(mut self, limit: usize) -> Self {
         self.concurrency = limit.max(1);
+        self
+    }
+
+    /// Notes something about this eval in its report, such as the model, the prompt's version or
+    /// the dataset's. [`Report::compare`] lists what differs from the baseline. Setting a key again
+    /// replaces its value.
+    pub fn metadata(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.metadata.insert(key.into(), value.into());
         self
     }
 
@@ -94,7 +104,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
 
         let mut names = Vec::new();
         self.scorers.names(&mut names);
-        let mut report = Report::new(names)?;
+        let mut report = Report::new(names, self.metadata.clone())?;
 
         let runs = self
             .cases
@@ -115,30 +125,27 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         let result = self.subject.run(&case.input).await;
         let duration = start.elapsed();
 
-        let result = match result {
+        let mut outcomes = Vec::new();
+        let output = match result {
             Ok(output) => {
-                let mut scores = Vec::new();
-                self.scorers.score(case, &output, &mut scores).await;
-                let scores = scores
-                    .into_iter()
-                    .map(|score| score.map_err(|error| describe(&error)))
-                    .collect();
-                Ok((output, scores))
+                let mut context = Context::new(case, &output);
+                context.duration = duration;
+                context.trial = trial;
+                self.scorers.score(context, &mut outcomes).await;
+                Ok(output)
             }
-            Err(error) => Err(describe(&error)),
+            Err(error) => {
+                let error = error.describe();
+                self.scorers.fail(case, &error, &mut outcomes);
+                Err(error)
+            }
         };
-        Run::new(case.id.clone(), trial, duration, result)
+        Run {
+            case_id: case.id.clone(),
+            trial,
+            duration,
+            output,
+            outcomes,
+        }
     }
-}
-
-/// The error and everything that caused it, on one line.
-fn describe(error: &Error) -> String {
-    let mut description = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        description.push_str(": ");
-        description.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    description
 }

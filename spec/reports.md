@@ -8,19 +8,23 @@ What an eval gives back: every run, and results for each scorer, to print or to 
 
 ## How it works
 A run is one trial of one case. It keeps the subject's output or error, how long the subject took
-and each scorer's score or error.
+and what each scorer made of it: a score, an error or skipped.
 
-Each scorer has its mean score, its pass rate, the number of scored runs (n), its failures and its
-errors. Both name the case and the trial. A failure has a reason when the scorer gave one. Printing
-a report shows the numbers and the ids of the failing cases and the cases with errors.
+Each scorer has its mean score, its pass rate, the number of scored runs (n), the number of skipped
+runs, its failures and its errors. Failures and errors name the case and the trial. A failure has a
+reason when the scorer gave one. Printing a report shows the numbers and the ids of the failing
+cases and the cases with errors.
 
 ## Rules
 - Runs are listed case by case and trial by trial, whatever order they finished in. Trials count
   from 1.
 - Scorers are listed in the order they were added.
 - A run is an error for a scorer when the subject or that scorer returned an error.
-- Errors are left out of n, the mean, the pass rate and the failures.
-- The mean uses the scores' values. The pass rate uses their verdicts.
+- Errors and skipped runs are left out of n, the mean, the pass rate and the failures.
+- The mean uses the scores' values. It is the mean of each case's own mean, so every case with a
+  score weighs the same.
+- The pass rate uses the scores' verdicts. Every scored run weighs the same.
+- An eval can note metadata, such as the model or the prompt's version, and the report keeps it.
 - A case that fails any trial is a failing case, and is listed once. Cases with errors work the same
   way, and a case can be both.
 - If nothing was scored, there is no mean and no pass rate.
@@ -29,6 +33,8 @@ a report shows the numbers and the ids of the failing cases and the cases with e
 - A timeout says nothing about how good the answers are, so an outage doesn't lower the mean. The
   other side is that one pass and nine timeouts is a 100% pass rate, so a check on the pass rate
   should look at the errors too.
+- When a hard case loses trials to timeouts, weighing every run the same would lift the mean. The
+  pass rate stays a plain count, so that "passed 3/4" is true. The two can differ for that reason.
 - There is no overall "passed" result. An eval that ran nothing has no failures either, and
   shouldn't look like a success.
 - Errors are kept as text, so a report can be cloned and compared.

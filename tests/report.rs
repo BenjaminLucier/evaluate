@@ -6,7 +6,10 @@ use std::cell::{Cell, RefCell};
 use std::future::ready;
 
 use common::{block_on, wait};
-use evaluate::{Case, Contains, Error, Eval, ExactMatch, Failure, Report, Score, Scorer, Subject};
+use evaluate::{
+    Case, Contains, Context, Error, Eval, ExactMatch, Failure, Outcome, Report, Score, Scorer,
+    Subject, when,
+};
 
 /// Uses the output as the score; 0.5 and up passes. An output outside 0 to 1 is an error.
 struct Graded;
@@ -16,12 +19,8 @@ impl<I, E> Scorer<I, f64, E> for Graded {
         "graded"
     }
 
-    fn score(
-        &self,
-        _case: &Case<I, E>,
-        output: &f64,
-    ) -> impl Future<Output = Result<Score, Error>> {
-        ready(Score::new(*output, *output >= 0.5))
+    fn score(&self, context: Context<'_, I, f64, E>) -> impl Future<Output = Result<Score, Error>> {
+        ready(Score::new(*context.output, *context.output >= 0.5))
     }
 }
 
@@ -116,10 +115,16 @@ fn every_run_keeps_its_output_and_scores_whether_it_passed_or_not() {
     assert_eq!(passed.case_id(), "case-0");
     assert_eq!(passed.trial(), 1);
     assert_eq!(passed.output(), Ok(&1.0));
-    assert_eq!(passed.scores(), [Ok(Score::new(1.0, true).unwrap())]);
+    assert_eq!(
+        passed.outcomes(),
+        [Outcome::Scored(Score::new(1.0, true).unwrap())]
+    );
     assert_eq!(failed.case_id(), "case-1");
     assert_eq!(failed.output(), Ok(&0.25));
-    assert_eq!(failed.scores(), [Ok(Score::new(0.25, false).unwrap())]);
+    assert_eq!(
+        failed.outcomes(),
+        [Outcome::Scored(Score::new(0.25, false).unwrap())]
+    );
 }
 
 #[test]
@@ -159,7 +164,8 @@ fn a_subject_error_is_an_error_for_every_scorer_and_the_eval_carries_on() {
         first.output(),
         Err("the subject failed: connection refused")
     );
-    assert_eq!(first.scores(), []);
+    let errored = Outcome::Errored(String::from("the subject failed: connection refused"));
+    assert_eq!(first.outcomes(), [errored.clone(), errored]);
 }
 
 #[test]
@@ -172,7 +178,7 @@ fn a_scorer_error_leaves_the_other_scorers_alone() {
             "broken"
         }
 
-        fn score(&self, _: &Case<I, E>, _: &O) -> impl Future<Output = Result<Score, Error>> {
+        fn score(&self, _: Context<'_, I, O, E>) -> impl Future<Output = Result<Score, Error>> {
             ready(Err(Error::scorer("the judge timed out")))
         }
     }
@@ -190,6 +196,119 @@ fn a_scorer_error_leaves_the_other_scorers_alone() {
     assert_eq!(graded.pass_rate(), Some(1.0));
     assert_eq!(graded.errors(), []);
     assert_eq!(report.runs()[0].output(), Ok(&1.0));
+}
+
+#[test]
+fn a_case_that_lost_trials_to_errors_weighs_as_much_as_any_other() {
+    let failing_runs = Cell::new(0);
+    let subject = async |input: &&'static str| {
+        if *input == "easy" {
+            return Ok(1.0);
+        }
+        failing_runs.set(failing_runs.get() + 1);
+        if failing_runs.get() == 1 {
+            Ok(0.0)
+        } else {
+            Err(Error::subject("timed out"))
+        }
+    };
+    let cases = ["easy", "hard"].map(|id| Case::<&str>::new(id, id));
+    let report = block_on(Eval::new(cases, subject).scorer(Graded).trials(3).run()).unwrap();
+    let graded = &report.scorers()[0];
+    assert_eq!(graded.n(), 4);
+    assert_eq!(graded.mean(), Some(0.5));
+    assert_eq!(graded.pass_rate(), Some(0.75));
+}
+
+#[test]
+fn a_case_the_scorer_does_not_apply_to_is_skipped_even_when_the_subject_fails() {
+    let subject = async |input: &&'static str| match *input {
+        "down" => Err(Error::subject("timed out")),
+        input => Ok(input),
+    };
+    let cases = [
+        Case::new("france", "Paris").with_expected("Paris"),
+        Case::new("poem", "The sea").with_tag("creative"),
+        Case::new("ode", "down").with_tag("creative"),
+    ];
+    let factual = when(|case| case.tags.is_empty(), Contains);
+    let eval = Eval::new(cases, subject).scorer(factual).scorer(ExactMatch);
+    let report = block_on(eval.run()).unwrap();
+    let [contains, exact] = report.scorers() else {
+        panic!("expected two scorers: {report}");
+    };
+    assert_eq!(contains.n(), 1);
+    assert_eq!(contains.skipped(), 2);
+    assert_eq!(contains.pass_rate(), Some(1.0));
+    assert_eq!(contains.errors(), []);
+    assert_eq!(exact.skipped(), 0);
+    assert_eq!(exact.failing_cases(), ["poem"]);
+    assert_eq!(exact.errored_cases(), ["ode"]);
+    assert_eq!(report.runs()[1].outcomes()[0], Outcome::Skipped);
+    assert_eq!(
+        contains.to_string(),
+        "contains: mean 1.000, passed 1/1 (100.0%), 2 skipped"
+    );
+}
+
+#[test]
+fn a_scorer_that_skips_everything_does_not_look_like_an_empty_eval() {
+    let cases = [Case::<f64>::new("a", 1.0)];
+    let never = when(|_| false, Graded);
+    let report = block_on(Eval::new(cases, Echo).scorer(never).run()).unwrap();
+    assert_eq!(report.to_string(), "graded: nothing scored, 1 skipped");
+}
+
+#[test]
+fn a_scorer_sees_the_trial_and_how_long_the_subject_took() {
+    /// Passes the second trial, if the subject took any time.
+    struct SecondTrial;
+
+    impl<I, O, E> Scorer<I, O, E> for SecondTrial {
+        fn name(&self) -> &'static str {
+            "second_trial"
+        }
+
+        fn score(&self, run: Context<'_, I, O, E>) -> impl Future<Output = Result<Score, Error>> {
+            ready(Ok(if run.trial == 2 && !run.duration.is_zero() {
+                Score::pass()
+            } else {
+                Score::fail("another trial")
+            }))
+        }
+    }
+
+    let subject = async |(): &()| {
+        let start = std::time::Instant::now();
+        while start.elapsed().is_zero() {}
+        Ok(())
+    };
+    let eval = Eval::new([Case::<()>::new("a", ())], subject).scorer(SecondTrial);
+    let report = block_on(eval.trials(3).run()).unwrap();
+    let failed: Vec<_> = report.scorers()[0]
+        .failures()
+        .iter()
+        .map(Failure::trial)
+        .collect();
+    assert_eq!(failed, [1, 3]);
+}
+
+#[test]
+fn metadata_is_kept_and_setting_a_key_again_replaces_it() {
+    let eval = Eval::new([Case::<f64>::new("a", 1.0)], Echo)
+        .metadata("model", "small")
+        .metadata("prompt", "v1")
+        .scorer(Graded)
+        .metadata("model", "large");
+    let report = block_on(eval.run()).unwrap();
+    let metadata: Vec<_> = report.metadata().iter().collect();
+    assert_eq!(
+        metadata,
+        [
+            (&String::from("model"), &String::from("large")),
+            (&String::from("prompt"), &String::from("v1")),
+        ]
+    );
 }
 
 #[test]

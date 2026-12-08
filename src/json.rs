@@ -1,10 +1,11 @@
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{Case, Error, Report, Run, Score, ScorerReport};
+use crate::{Case, Error, Outcome, Report, Run, Score, ScorerReport};
 
 /// A line of a dataset.
 #[derive(Deserialize)]
@@ -17,11 +18,23 @@ struct SavedCase<I, E> {
     tags: Vec<String>,
 }
 
+/// The format of saved reports. Goes up when an older `read_json` couldn't read a newer report, or
+/// the other way round.
+const VERSION: u32 = 1;
+
+/// Reads just the version, whatever the rest looks like.
+#[derive(Deserialize)]
+struct SavedVersion {
+    version: Option<u32>,
+}
+
 // A saved report. `S` is the type of its text: `&str` to write one, `String` to read one. The
 // totals aren't saved; reading a report adds its runs up again.
 
 #[derive(Serialize, Deserialize)]
 struct SavedReport<S, O> {
+    version: u32,
+    metadata: BTreeMap<String, String>,
     scorers: Vec<S>,
     runs: Vec<SavedRun<S, O>>,
 }
@@ -31,38 +44,30 @@ struct SavedRun<S, O> {
     case_id: S,
     trial: usize,
     duration: Duration,
-    result: Outcome<S, Scored<S, O>>,
+    output: SavedOutput<S, O>,
+    outcomes: Vec<SavedOutcome<S>>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Scored<S, O> {
-    output: O,
-    scores: Vec<Outcome<S, SavedScore<S>>>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SavedScore<S> {
-    value: f64,
-    passed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<S>,
-}
-
-/// A `Result` that is written as `{"ok": ..}` or `{"error": ".."}`.
+/// Written as `{"ok": ..}` or `{"error": ".."}`.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Outcome<S, T> {
-    Ok(T),
+enum SavedOutput<S, O> {
+    Ok(O),
     Error(S),
 }
 
-impl<'a, T> Outcome<&'a str, T> {
-    fn new<U>(result: Result<U, &'a str>, ok: impl FnOnce(U) -> T) -> Self {
-        match result {
-            Ok(value) => Self::Ok(ok(value)),
-            Err(error) => Self::Error(error),
-        }
-    }
+/// Written as `{"scored": {..}}`, `{"errored": ".."}` or `"skipped"`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedOutcome<S> {
+    Scored {
+        value: f64,
+        passed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<S>,
+    },
+    Errored(S),
+    Skipped,
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
@@ -121,6 +126,8 @@ impl<O: Serialize> Report<O> {
     /// [`Error::Json`] if `writer` fails or an output can't be written as JSON.
     pub fn write_json(&self, mut writer: impl Write) -> Result<(), Error> {
         let saved = SavedReport {
+            version: VERSION,
+            metadata: self.metadata().clone(),
             scorers: self.scorers().iter().map(ScorerReport::name).collect(),
             runs: self.runs().iter().map(save_run).collect(),
         };
@@ -135,7 +142,8 @@ impl<O: Serialize> Report<O> {
 impl<O: DeserializeOwned> Report<O> {
     /// Reads a report that [`write_json`](Self::write_json) wrote.
     ///
-    /// While the crate is `0.0.x`, a release may change the format.
+    /// While the crate is `0.0.x`, a release may change the format. Reports in another format are
+    /// refused, so run the eval again to replace them.
     ///
     /// # Errors
     ///
@@ -143,11 +151,41 @@ impl<O: DeserializeOwned> Report<O> {
     /// [`Error::ScoreOutOfRange`] if a score isn't between 0 and 1.
     /// [`Error::DuplicateScorerName`] if two scorers share a name.
     pub fn read_json(reader: impl Read) -> Result<Self, Error> {
-        let saved: SavedReport<String, O> = serde_json::from_slice(&read(reader)?).map_err(json)?;
+        let bytes = read(reader)?;
+        let SavedVersion { version } = serde_json::from_slice(&bytes).map_err(json)?;
+        if version != Some(VERSION) {
+            let found = version.map_or_else(|| "no version".to_owned(), |v| format!("version {v}"));
+            return Err(json(format!(
+                "the report has {found}, and this release of evaluate reads version {VERSION}"
+            )));
+        }
+
+        let saved: SavedReport<String, O> = serde_json::from_slice(&bytes).map_err(json)?;
         let scorers = saved.scorers.len();
-        let mut report = Self::new(saved.scorers)?;
+        let mut report = Self::new(saved.scorers, saved.metadata)?;
+        let mut finished = HashSet::new();
         for run in saved.runs {
-            report.record(load_run(run, scorers)?);
+            let run = load_run(run)?;
+            let count = run.outcomes().len();
+            if count != scorers {
+                return Err(json(format!(
+                    "trial {} of case {:?} has {count} outcomes for {scorers} scorers",
+                    run.trial(),
+                    run.case_id()
+                )));
+            }
+            if let Some(last) = report.runs().last() {
+                if last.case_id() != run.case_id() {
+                    finished.insert(last.case_id().to_owned());
+                }
+            }
+            if finished.contains(run.case_id()) {
+                return Err(json(format!(
+                    "the runs of case {:?} are not together",
+                    run.case_id()
+                )));
+            }
+            report.record(run);
         }
         Ok(report)
     }
@@ -158,51 +196,55 @@ fn save_run<O>(run: &Run<O>) -> SavedRun<&str, &O> {
         case_id: run.case_id(),
         trial: run.trial(),
         duration: run.duration(),
-        result: Outcome::new(run.output(), |output| Scored {
-            output,
-            scores: run
-                .scores()
-                .iter()
-                .map(|score| {
-                    Outcome::new(score.as_ref().map_err(String::as_str), |score| SavedScore {
-                        value: score.value(),
-                        passed: score.passed(),
-                        reason: score.reason(),
-                    })
-                })
-                .collect(),
-        }),
+        output: match run.output() {
+            Ok(output) => SavedOutput::Ok(output),
+            Err(error) => SavedOutput::Error(error),
+        },
+        outcomes: run.outcomes().iter().map(save_outcome).collect(),
     }
 }
 
-fn load_run<O>(run: SavedRun<String, O>, scorers: usize) -> Result<Run<O>, Error> {
-    let result = match run.result {
-        Outcome::Ok(scored) => {
-            let count = scored.scores.len();
-            if count != scorers {
-                return Err(json(format!(
-                    "trial {} of case {:?} has {count} scores for {scorers} scorers",
-                    run.trial, run.case_id
-                )));
-            }
-            let loaded = scored.scores.into_iter().map(load_score);
-            Ok((scored.output, loaded.collect::<Result<_, _>>()?))
-        }
-        Outcome::Error(error) => Err(error),
-    };
-    Ok(Run::new(run.case_id, run.trial, run.duration, result))
+fn save_outcome(outcome: &Outcome) -> SavedOutcome<&str> {
+    match outcome {
+        Outcome::Scored(score) => SavedOutcome::Scored {
+            value: score.value(),
+            passed: score.passed(),
+            reason: score.reason(),
+        },
+        Outcome::Errored(error) => SavedOutcome::Errored(error),
+        Outcome::Skipped => SavedOutcome::Skipped,
+    }
 }
 
-fn load_score(score: Outcome<String, SavedScore<String>>) -> Result<Result<Score, String>, Error> {
-    Ok(match score {
-        Outcome::Ok(saved) => {
-            let score = Score::new(saved.value, saved.passed)?;
-            Ok(match saved.reason {
+fn load_run<O>(run: SavedRun<String, O>) -> Result<Run<O>, Error> {
+    let outcomes = run.outcomes.into_iter().map(load_outcome);
+    Ok(Run {
+        case_id: run.case_id,
+        trial: run.trial,
+        duration: run.duration,
+        output: match run.output {
+            SavedOutput::Ok(output) => Ok(output),
+            SavedOutput::Error(error) => Err(error),
+        },
+        outcomes: outcomes.collect::<Result<_, _>>()?,
+    })
+}
+
+fn load_outcome(outcome: SavedOutcome<String>) -> Result<Outcome, Error> {
+    Ok(match outcome {
+        SavedOutcome::Scored {
+            value,
+            passed,
+            reason,
+        } => {
+            let score = Score::new(value, passed)?;
+            Outcome::Scored(match reason {
                 Some(reason) => score.with_reason(reason),
                 None => score,
             })
         }
-        Outcome::Error(error) => Err(error),
+        SavedOutcome::Errored(error) => Outcome::Errored(error),
+        SavedOutcome::Skipped => Outcome::Skipped,
     })
 }
 

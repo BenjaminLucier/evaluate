@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -9,39 +9,38 @@ use crate::{Error, Score};
 /// `O` is the subject's output. The [`Display`](fmt::Display) output is a summary to print.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report<O> {
+    metadata: BTreeMap<String, String>,
     scorers: Vec<ScorerReport>,
     runs: Vec<Run<O>>,
 }
 
 impl<O> Report<O> {
-    pub(crate) fn new(scorers: Vec<String>) -> Result<Self, Error> {
+    pub(crate) fn new(
+        scorers: Vec<String>,
+        metadata: BTreeMap<String, String>,
+    ) -> Result<Self, Error> {
         let mut names = HashSet::new();
         if let Some(name) = scorers.iter().find(|name| !names.insert(*name)) {
             return Err(Error::DuplicateScorerName(name.clone()));
         }
         Ok(Self {
+            metadata,
             scorers: scorers.into_iter().map(ScorerReport::new).collect(),
             runs: Vec::new(),
         })
     }
 
+    /// Adds a run. A case's runs have to be added one after the other.
     pub(crate) fn record(&mut self, run: Run<O>) {
-        match &run.result {
-            Ok((_, scores)) => {
-                for (scorer, score) in self.scorers.iter_mut().zip(scores) {
-                    match score {
-                        Ok(score) => scorer.record(&run, score),
-                        Err(error) => scorer.record_error(&run, error),
-                    }
-                }
-            }
-            Err(error) => {
-                for scorer in &mut self.scorers {
-                    scorer.record_error(&run, error);
-                }
-            }
+        for (scorer, outcome) in self.scorers.iter_mut().zip(&run.outcomes) {
+            scorer.record(&run, outcome);
         }
         self.runs.push(run);
+    }
+
+    /// What [`Eval::metadata`](crate::Eval::metadata) noted about the eval.
+    pub fn metadata(&self) -> &BTreeMap<String, String> {
+        &self.metadata
     }
 
     /// Each scorer's results, in the order the scorers were added.
@@ -74,28 +73,14 @@ impl<O> fmt::Display for Report<O> {
 /// One trial of one case: what the subject returned, how long it took and how it scored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run<O> {
-    case_id: String,
-    trial: usize,
-    duration: Duration,
-    /// The output and each scorer's verdict on it, or the subject's error.
-    result: Result<(O, Vec<Result<Score, String>>), String>,
+    pub(crate) case_id: String,
+    pub(crate) trial: usize,
+    pub(crate) duration: Duration,
+    pub(crate) output: Result<O, String>,
+    pub(crate) outcomes: Vec<Outcome>,
 }
 
 impl<O> Run<O> {
-    pub(crate) fn new(
-        case_id: String,
-        trial: usize,
-        duration: Duration,
-        result: Result<(O, Vec<Result<Score, String>>), String>,
-    ) -> Self {
-        Self {
-            case_id,
-            trial,
-            duration,
-            result,
-        }
-    }
-
     /// The id of the case that was run.
     pub fn case_id(&self) -> &str {
         &self.case_id
@@ -119,18 +104,33 @@ impl<O> Run<O> {
     ///
     /// The subject's error and its causes, as text, if it returned one.
     pub fn output(&self) -> Result<&O, &str> {
-        match &self.result {
-            Ok((output, _)) => Ok(output),
-            Err(error) => Err(error),
-        }
+        self.output.as_ref().map_err(String::as_str)
     }
 
-    /// Each scorer's verdict, or its error as text, in the order of [`Report::scorers`]. Empty if
-    /// the subject returned an error, since there was nothing to score.
-    pub fn scores(&self) -> &[Result<Score, String>] {
-        match &self.result {
-            Ok((_, scores)) => scores,
-            Err(_) => &[],
+    /// What each scorer made of the run, in the order of [`Report::scorers`].
+    pub fn outcomes(&self) -> &[Outcome] {
+        &self.outcomes
+    }
+}
+
+/// What one scorer made of one run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The scorer's verdict.
+    Scored(Score),
+    /// There is no verdict, because the subject or the scorer returned this error. It is kept as
+    /// text, with its causes.
+    Errored(String),
+    /// The scorer doesn't [apply](crate::Scorer::applies_to) to the case.
+    Skipped,
+}
+
+impl Outcome {
+    /// The verdict, if there is one.
+    pub fn score(&self) -> Option<&Score> {
+        match self {
+            Self::Scored(score) => Some(score),
+            Self::Errored(_) | Self::Skipped => None,
         }
     }
 }
@@ -139,32 +139,61 @@ impl<O> Run<O> {
 ///
 /// Runs that ended in an error have no score, so they are left out of the mean and the pass rate.
 /// Before trusting either number, check [`errors`](Self::errors): one pass and nine timeouts is a
-/// pass rate of 1.
+/// pass rate of 1. Skipped runs are left out too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScorerReport {
     name: String,
-    n: usize,
+    /// The cases with a score, in order.
+    cases: Vec<CaseTotal>,
     passed: usize,
-    total: f64,
+    skipped: usize,
     failures: Vec<Failure>,
     errors: Vec<ErroredRun>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CaseTotal {
+    id: String,
+    n: usize,
+    total: f64,
 }
 
 impl ScorerReport {
     fn new(name: String) -> Self {
         Self {
             name,
-            n: 0,
+            cases: Vec::new(),
             passed: 0,
-            total: 0.0,
+            skipped: 0,
             failures: Vec::new(),
             errors: Vec::new(),
         }
     }
 
-    fn record<O>(&mut self, run: &Run<O>, score: &Score) {
-        self.n += 1;
-        self.total += score.value();
+    fn record<O>(&mut self, run: &Run<O>, outcome: &Outcome) {
+        match outcome {
+            Outcome::Scored(score) => self.record_score(run, score),
+            Outcome::Errored(error) => self.errors.push(ErroredRun {
+                case_id: run.case_id.clone(),
+                trial: run.trial,
+                error: error.clone(),
+            }),
+            Outcome::Skipped => self.skipped += 1,
+        }
+    }
+
+    fn record_score<O>(&mut self, run: &Run<O>, score: &Score) {
+        match self.cases.last_mut() {
+            Some(case) if case.id == run.case_id => {
+                case.n += 1;
+                case.total += score.value();
+            }
+            _ => self.cases.push(CaseTotal {
+                id: run.case_id.clone(),
+                n: 1,
+                total: score.value(),
+            }),
+        }
         if score.passed() {
             self.passed += 1;
         } else {
@@ -176,32 +205,39 @@ impl ScorerReport {
         }
     }
 
-    fn record_error<O>(&mut self, run: &Run<O>, error: &str) {
-        self.errors.push(ErroredRun {
-            case_id: run.case_id.clone(),
-            trial: run.trial,
-            error: error.to_owned(),
-        });
-    }
-
     /// The scorer's name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// How many runs were scored. Add the number of [`errors`](Self::errors) for how many ran.
+    /// How many runs were scored. The rest are [`errors`](Self::errors) or
+    /// [`skipped`](Self::skipped).
     pub fn n(&self) -> usize {
-        self.n
+        self.cases.iter().map(|case| case.n).sum()
+    }
+
+    /// How many runs were skipped, because the scorer doesn't
+    /// [apply](crate::Scorer::applies_to) to their case.
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     /// The mean score, from 0 to 1, or `None` if nothing was scored.
+    ///
+    /// This is the mean of each case's own mean, so a case that lost some trials to errors counts
+    /// as much as any other.
     pub fn mean(&self) -> Option<f64> {
-        self.per_run(self.total)
+        let means = self.cases.iter().map(|case| case.total / as_f64(case.n));
+        (!self.cases.is_empty()).then(|| means.sum::<f64>() / as_f64(self.cases.len()))
     }
 
     /// The share of scored runs that passed, from 0 to 1, or `None` if nothing was scored.
+    ///
+    /// Every run counts the same here, so when some cases lost trials to errors this can differ
+    /// from the [`mean`](Self::mean) even if each score is 0 or 1.
     pub fn pass_rate(&self) -> Option<f64> {
-        self.per_run(as_f64(self.passed))
+        let n = self.n();
+        (n > 0).then(|| as_f64(self.passed) / as_f64(n))
     }
 
     /// Every scored run that failed, in the order of [`Report::runs`].
@@ -226,10 +262,6 @@ impl ScorerReport {
     pub fn errored_cases(&self) -> Vec<&str> {
         distinct(self.errors.iter().map(ErroredRun::case_id))
     }
-
-    fn per_run(&self, total: f64) -> Option<f64> {
-        (self.n > 0).then(|| total / as_f64(self.n))
-    }
 }
 
 impl fmt::Display for ScorerReport {
@@ -240,16 +272,19 @@ impl fmt::Display for ScorerReport {
                 f,
                 "mean {mean:.3}, passed {}/{} ({:.1}%)",
                 self.passed,
-                self.n,
+                self.n(),
                 pass_rate * 100.0
             )?,
-            _ if self.errors.is_empty() => f.write_str("nothing ran")?,
+            _ if self.errors.is_empty() && self.skipped == 0 => f.write_str("nothing ran")?,
             _ => f.write_str("nothing scored")?,
         }
         match self.errors.len() {
             0 => {}
             1 => f.write_str(", 1 error")?,
             count => write!(f, ", {count} errors")?,
+        }
+        if self.skipped > 0 {
+            write!(f, ", {} skipped", self.skipped)?;
         }
         if !self.failures.is_empty() {
             write!(f, "\n  failing: {}", self.failing_cases().join(", "))?;
