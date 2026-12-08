@@ -134,6 +134,8 @@ fn a_report_that_does_not_add_up_is_refused() {
     );
     let too_high = read(r#"{"ok": {"value": 7.0, "passed": true}}"#);
     assert!(matches!(too_high, Err(Error::ScoreOutOfRange(_))));
+    let twice = Report::<String>::read_json(&br#"{"scorers": ["good", "good"], "runs": []}"#[..]);
+    assert!(matches!(twice, Err(Error::DuplicateScorerName(_))));
 }
 
 #[test]

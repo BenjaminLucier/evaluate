@@ -21,6 +21,7 @@ reports the mean, the pass rate and the cases that failed.
 - **Concurrency:** have several runs going at once, up to a limit you set.
 - **Reports** to print or to read from code, with the output and scores of every run. Errors, such
   as timeouts, are counted apart from wrong answers.
+- **Comparisons** with an earlier report, which tell a real change from the usual variation.
 - **JSON**, with the `json` feature: read cases from JSONL, and save reports and load them again.
 
 The crate opens no files or connections, brings no async runtime and has one dependency,
@@ -54,7 +55,6 @@ contains: mean 0.500, passed 3/6 (50.0%)
 
 ## Roadmap
 
-- Comparing a report with a baseline
 - `evaluate-cli`
 - Adapters for rig and ADK
 

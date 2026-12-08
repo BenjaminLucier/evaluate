@@ -141,10 +141,11 @@ impl<O: DeserializeOwned> Report<O> {
     ///
     /// [`Error::Json`] if `reader` fails or the JSON isn't a report with outputs of type `O`.
     /// [`Error::ScoreOutOfRange`] if a score isn't between 0 and 1.
+    /// [`Error::DuplicateScorerName`] if two scorers share a name.
     pub fn read_json(reader: impl Read) -> Result<Self, Error> {
         let saved: SavedReport<String, O> = serde_json::from_slice(&read(reader)?).map_err(json)?;
         let scorers = saved.scorers.len();
-        let mut report = Self::new(saved.scorers);
+        let mut report = Self::new(saved.scorers)?;
         for run in saved.runs {
             report.record(load_run(run, scorers)?);
         }

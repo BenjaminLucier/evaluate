@@ -16,7 +16,8 @@ output or an error. It can be an async closure, an async function or a type of y
 - Runs happen one at a time unless the eval sets how many can go at once. 0 counts as 1.
 - A run counts towards that limit until its last scorer is done. Its scorers take turns.
 - A slow run doesn't stop later ones from starting while there's room under the limit.
-- Two cases can't share an id. The eval returns an error before anything runs.
+- Two cases can't share an id, and two scorers can't share a name. The eval returns an error
+  before anything runs.
 - A run whose subject returns an error isn't scored. It counts as an error for every scorer, and the
   eval carries on.
 - With 0 trials, nothing runs.

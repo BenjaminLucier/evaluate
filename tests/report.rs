@@ -206,6 +206,19 @@ fn a_duplicate_case_id_is_refused_before_anything_runs() {
 }
 
 #[test]
+fn a_duplicate_scorer_name_is_refused_before_anything_runs() {
+    let runs = Cell::new(0);
+    let subject = async |(): &()| {
+        runs.set(runs.get() + 1);
+        Ok(1.0)
+    };
+    let eval = Eval::new([Case::<()>::new("a", ())], subject);
+    let result = block_on(eval.scorer(Graded).scorer(Graded).run());
+    assert!(matches!(result, Err(Error::DuplicateScorerName(name)) if name == "graded"));
+    assert_eq!(runs.get(), 0);
+}
+
+#[test]
 fn nothing_ran_means_no_mean_and_no_pass_rate() {
     let no_cases = graded(&[]);
     let no_trials = block_on(

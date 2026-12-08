@@ -18,7 +18,8 @@ report.
 - Blank lines in a dataset are skipped.
 - The first bad case stops the reading, and the error names its line.
 - A report reads back with the same runs, outputs, durations, scores, reasons and errors.
-- A saved report with a score outside 0 to 1, or with more or fewer scores than scorers, is refused.
+- A saved report is refused if a score is outside 0 to 1, a run has more or fewer scores than there
+  are scorers, or two scorers share a name.
 
 ## Not obvious
 - Unknown fields are refused because a misspelt `expected` would otherwise be a case without one.
