@@ -16,7 +16,7 @@
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case<I, E = ()> {
-    /// Names the case in the report. Give each case its own.
+    /// Names the case in the report. No two cases of an eval can share one.
     pub id: String,
     /// What the subject is run on.
     pub input: I,

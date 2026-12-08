@@ -15,6 +15,7 @@ passes, so 0.7 can pass one scorer and fail another. A scorer sees the whole cas
 - `ExactMatch` passes when the output equals the expected value.
 - `Contains` passes when the output contains the expected text. Upper and lower case differ.
 - Both fail a case that has no expected value.
+- A scorer that can't reach a verdict returns an error. Other scorers still judge the output.
 
 ## Not obvious
 - An out-of-range value is an error, not clamped. A judge that answers 7 out of 10 would otherwise

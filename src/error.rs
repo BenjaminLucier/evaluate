@@ -17,6 +17,15 @@ pub enum Error {
     #[error("the subject failed")]
     Subject(#[source] Box<dyn std::error::Error + Send + Sync>),
 
+    /// A scorer reached no verdict. The cause is the error's
+    /// [`source`](std::error::Error::source).
+    #[error("the scorer failed")]
+    Scorer(#[source] Box<dyn std::error::Error + Send + Sync>),
+
+    /// Two cases of an eval have this id.
+    #[error("more than one case has the id {0:?}")]
+    DuplicateCaseId(String),
+
     /// A score's value was NaN or outside `0.0..=1.0`.
     #[error("score {0} is not between 0 and 1")]
     ScoreOutOfRange(f64),
@@ -26,5 +35,10 @@ impl Error {
     /// An [`Error::Subject`] caused by `cause`: any error, or a message.
     pub fn subject(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Subject(cause.into())
+    }
+
+    /// An [`Error::Scorer`] caused by `cause`: any error, or a message.
+    pub fn scorer(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Scorer(cause.into())
     }
 }

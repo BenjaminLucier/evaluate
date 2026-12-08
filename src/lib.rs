@@ -41,17 +41,20 @@
 //!     .scorer(ExactMatch)
 //!     .scorer(Contains)
 //!     .run()
-//!     .await;
+//!     .await?;
 //!
 //! assert_eq!(
 //!     report.to_string(),
 //!     "\
-//! exact_match: mean 0.333, passed 1/3 (33.3%)
-//!   failing: japan, atlantis
-//! contains: mean 0.667, passed 2/3 (66.7%)
-//!   failing: atlantis"
+//! exact_match: mean 0.500, passed 1/2 (50.0%), 1 error
+//!   failing: japan
+//!   errors: atlantis
+//! contains: mean 1.000, passed 2/2 (100.0%), 1 error
+//!   errors: atlantis"
 //! );
-//! # });
+//! # Ok::<(), Error>(())
+//! # })
+//! # .unwrap();
 //! ```
 
 #![deny(missing_docs)]
@@ -68,7 +71,7 @@ mod subject;
 pub use case::Case;
 pub use error::Error;
 pub use eval::Eval;
-pub use report::{Failure, Report, ScorerReport};
+pub use report::{ErroredRun, Failure, Report, Run, ScorerReport};
 pub use score::Score;
 pub use scorer::{Contains, ExactMatch, Scorer};
 pub use subject::Subject;
