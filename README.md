@@ -15,6 +15,8 @@ reports the mean, the pass rate and the cases that failed.
 - **Cases** with an input, an optional expected value and tags.
 - **Subjects:** any async closure or function, or your own type through the `Subject` trait.
 - **Scorers:** `ExactMatch`, `Contains`, and your own through the `Scorer` trait.
+- **LLM as judge:** a `Rubric` asks a model whether an output meets a criterion. The model is any
+  async closure or function from prompt to reply, or your own `Judge`.
 - **Trials:** run each case several times, because models don't answer the same way twice.
 - **Concurrency:** have several runs going at once, up to a limit you set.
 - **Reports** to print or to read from code, with the output and scores of every run. Errors, such
@@ -51,7 +53,6 @@ contains: mean 0.500, passed 3/6 (50.0%)
 ## Roadmap
 
 - JSONL datasets
-- LLM-as-judge scoring through a provider-agnostic `Judge` trait
 - Comparing a report with a baseline
 - `evaluate-cli`
 - Adapters for rig and ADK
