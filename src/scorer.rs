@@ -27,7 +27,7 @@ const NO_EXPECTED: &str = "the case has no expected value";
 /// }
 /// ```
 pub trait Scorer<I, O, E> {
-    /// Names the scorer in the report.
+    /// Names the scorer in the report. No two scorers of an eval can share one.
     fn name(&self) -> &str;
 
     /// Scores one output.

@@ -67,6 +67,7 @@
 #![deny(missing_docs)]
 
 mod case;
+mod compare;
 mod concurrent;
 mod error;
 mod eval;
@@ -80,6 +81,7 @@ mod scorers;
 mod subject;
 
 pub use case::Case;
+pub use compare::{Comparison, ScorerComparison, Verdict};
 pub use error::Error;
 pub use eval::Eval;
 pub use judge::{Judge, Rubric};

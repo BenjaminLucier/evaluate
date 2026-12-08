@@ -1,7 +1,8 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::time::Duration;
 
-use crate::Score;
+use crate::{Error, Score};
 
 /// The results of an [`Eval`](crate::Eval): every [`Run`], and one [`ScorerReport`] per scorer.
 ///
@@ -13,11 +14,15 @@ pub struct Report<O> {
 }
 
 impl<O> Report<O> {
-    pub(crate) fn new(scorers: Vec<String>) -> Self {
-        Self {
+    pub(crate) fn new(scorers: Vec<String>) -> Result<Self, Error> {
+        let mut names = HashSet::new();
+        if let Some(name) = scorers.iter().find(|name| !names.insert(*name)) {
+            return Err(Error::DuplicateScorerName(name.clone()));
+        }
+        Ok(Self {
             scorers: scorers.into_iter().map(ScorerReport::new).collect(),
             runs: Vec::new(),
-        }
+        })
     }
 
     pub(crate) fn record(&mut self, run: Run<O>) {
@@ -317,6 +322,6 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     clippy::cast_precision_loss,
     reason = "a count of runs is far below 2^52, where f64 stops being exact"
 )]
-fn as_f64(count: usize) -> f64 {
+pub(crate) fn as_f64(count: usize) -> f64 {
     count as f64
 }

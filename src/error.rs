@@ -26,6 +26,10 @@ pub enum Error {
     #[error("more than one case has the id {0:?}")]
     DuplicateCaseId(String),
 
+    /// Two scorers of an eval have this name.
+    #[error("more than one scorer has the name {0:?}")]
+    DuplicateScorerName(String),
+
     /// JSON couldn't be read or written. The cause is the error's
     /// [`source`](std::error::Error::source). Only the `json` feature's methods return this.
     #[error("the JSON could not be read or written")]

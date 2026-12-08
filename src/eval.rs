@@ -81,7 +81,8 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     ///
     /// # Errors
     ///
-    /// [`Error::DuplicateCaseId`] if two cases share an id. Nothing is run.
+    /// [`Error::DuplicateCaseId`] if two cases share an id, and [`Error::DuplicateScorerName`] if
+    /// two scorers share a name. Nothing is run.
     pub async fn run(self) -> Result<Report<S::Output>, Error>
     where
         K: Scorers<I, S::Output, E>,
@@ -93,7 +94,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
 
         let mut names = Vec::new();
         self.scorers.names(&mut names);
-        let mut report = Report::new(names);
+        let mut report = Report::new(names)?;
 
         let runs = self
             .cases
