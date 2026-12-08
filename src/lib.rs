@@ -3,7 +3,13 @@
 //! An [`Eval`] runs a [`Subject`] (the prompt, chain or agent under test) on a list of [`Case`]s,
 //! has each [`Scorer`] judge every output, and sums up the [`Score`]s in a [`Report`].
 //!
-//! The crate does no I/O and brings no async runtime: await [`Eval::run`] on whichever one you use.
+//! The crate opens no files or connections and brings no async runtime: await
+//! [`Eval::run`] on whichever one you use.
+//!
+//! # Features
+//!
+//! - `json`, off by default: read cases from JSONL with `Case::read_jsonl`, and save and load
+//!   reports with `Report::write_json` and `Report::read_json`. Adds serde and `serde_json`.
 //!
 //! # Example
 //!
@@ -57,12 +63,15 @@
 //! # .unwrap();
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
 mod case;
 mod concurrent;
 mod error;
 mod eval;
+#[cfg(feature = "json")]
+mod json;
 mod judge;
 mod report;
 mod score;

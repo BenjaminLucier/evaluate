@@ -22,8 +22,23 @@ exclude = [
     "/spec",
 ]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Cases from JSONL, and reports to and from JSON.
+json = ["dep:serde", "dep:serde_json"]
+
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+# `float_roundtrip` so that a saved score reads back as exactly the same number.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"], optional = true }
 thiserror = "2.0.21"
+
+[[test]]
+name = "json"
+required-features = ["json"]
 
 [lints.rust]
 unsafe_code = "deny"

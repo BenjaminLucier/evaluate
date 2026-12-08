@@ -5,6 +5,7 @@ default:
 # Everything CI checks, except semver-checks, which compares with the release on crates.io.
 check: lint test
     cargo fmt --all --check
+    cargo hack clippy --feature-powerset --locked -- -D warnings
     cargo +1.85 check --all-features --locked
     RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-features --locked
     cargo publish --dry-run --locked --allow-dirty
