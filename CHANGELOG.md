@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/BenjaminLucier/evaluate/compare/v0.0.3...v0.0.4) - 2026-12-08
+
+### Added
+
+- score with an LLM judge ([#7](https://github.com/BenjaminLucier/evaluate/pull/7))
+
 ## [0.0.3](https://github.com/BenjaminLucier/evaluate/compare/v0.0.2...v0.0.3) - 2026-12-08
 
 ### Added
