@@ -29,8 +29,8 @@ pub trait Subject<I> {
     ///
     /// # Errors
     ///
-    /// [`Error::Subject`] when there is no output to score. The run then counts as a fail for
-    /// every scorer.
+    /// [`Error::Subject`] when there is no output to score. The run then counts as an error,
+    /// not a fail, for every scorer.
     #[expect(
         async_fn_in_trait,
         reason = "an async closure's future can't be required to be Send on stable Rust"

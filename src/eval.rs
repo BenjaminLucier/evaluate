@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::error::Error as _;
+use std::time::Instant;
 
 use crate::scorers::Scorers;
-use crate::{Case, Error, Report, Score, Scorer, ScorerReport, Subject};
+use crate::{Case, Error, Report, Run, Scorer, Subject};
 
 /// An evaluation: the cases, the subject to run on them, and the scorers that judge its outputs.
 ///
@@ -48,31 +50,51 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         self
     }
 
-    /// Runs every trial of every case, one at a time and in order, and reports the scores.
+    /// Runs every trial of every case, one at a time and in order, and reports the results.
     ///
-    /// A run whose subject returns an error scores 0 and fails for every scorer, and the eval
-    /// carries on.
-    pub async fn run(self) -> Report
+    /// When the subject or a scorer returns an error, the report counts it apart from the scores
+    /// and the eval carries on.
+    ///
+    /// Runs are timed with [`Instant`], which panics on `wasm32-unknown-unknown`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DuplicateCaseId`] if two cases share an id. Nothing is run.
+    pub async fn run(self) -> Result<Report<S::Output>, Error>
     where
         K: Scorers<I, S::Output, E>,
     {
+        let mut ids = HashSet::new();
+        if let Some(case) = self.cases.iter().find(|case| !ids.insert(&case.id)) {
+            return Err(Error::DuplicateCaseId(case.id.clone()));
+        }
+
         let mut names = Vec::new();
         self.scorers.names(&mut names);
-        let mut reports: Vec<_> = names.into_iter().map(ScorerReport::new).collect();
+        let mut report = Report::new(names);
 
         for case in &self.cases {
-            for _ in 0..self.trials {
-                let mut scores = Vec::with_capacity(reports.len());
-                match self.subject.run(&case.input).await {
-                    Ok(output) => self.scorers.score(case, &output, &mut scores).await,
-                    Err(error) => scores.resize(reports.len(), Score::fail(describe(&error))),
-                }
-                for (report, score) in reports.iter_mut().zip(scores) {
-                    report.record(&case.id, &score);
-                }
+            for trial in 1..=self.trials {
+                let start = Instant::now();
+                let result = self.subject.run(&case.input).await;
+                let duration = start.elapsed();
+
+                let result = match result {
+                    Ok(output) => {
+                        let mut scores = Vec::with_capacity(report.scorers().len());
+                        self.scorers.score(case, &output, &mut scores).await;
+                        let scores = scores
+                            .into_iter()
+                            .map(|score| score.map_err(|error| describe(&error)))
+                            .collect();
+                        Ok((output, scores))
+                    }
+                    Err(error) => Err(describe(&error)),
+                };
+                report.record(Run::new(case.id.clone(), trial, duration, result));
             }
         }
-        Report::new(reports)
+        Ok(report)
     }
 }
 

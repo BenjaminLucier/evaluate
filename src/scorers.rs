@@ -1,4 +1,4 @@
-use crate::{Case, Score, Scorer};
+use crate::{Case, Error, Score, Scorer};
 
 /// The scorers of an [`Eval`](crate::Eval), as nested pairs: `(((), A), B)`.
 ///
@@ -12,14 +12,20 @@ pub trait Scorers<I, O, E> {
     /// Adds each scorer's name to `names`, in the order they were added.
     fn names(&self, names: &mut Vec<String>);
 
-    /// Adds each scorer's verdict to `scores`, in the same order.
-    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Score>);
+    /// Adds each scorer's verdict or error to `scores`, in the same order.
+    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Result<Score, Error>>);
 }
 
 impl<I, O, E> Scorers<I, O, E> for () {
     fn names(&self, _names: &mut Vec<String>) {}
 
-    async fn score(&self, _case: &Case<I, E>, _output: &O, _scores: &mut Vec<Score>) {}
+    async fn score(
+        &self,
+        _case: &Case<I, E>,
+        _output: &O,
+        _scores: &mut Vec<Result<Score, Error>>,
+    ) {
+    }
 }
 
 impl<I, O, E, Rest, Last> Scorers<I, O, E> for (Rest, Last)
@@ -32,7 +38,7 @@ where
         names.push(self.1.name().to_owned());
     }
 
-    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Score>) {
+    async fn score(&self, case: &Case<I, E>, output: &O, scores: &mut Vec<Result<Score, Error>>) {
         self.0.score(case, output, scores).await;
         scores.push(self.1.score(case, output).await);
     }

@@ -16,7 +16,8 @@ reports the mean, the pass rate and the cases that failed.
 - **Subjects:** any async closure or function, or your own type through the `Subject` trait.
 - **Scorers:** `ExactMatch`, `Contains`, and your own through the `Scorer` trait.
 - **Trials:** run each case several times, because models don't answer the same way twice.
-- **Reports** to print or to read from code.
+- **Reports** to print or to read from code, with the output and scores of every run. Errors, such
+  as timeouts, are counted apart from wrong answers.
 
 The crate does no I/O, brings no async runtime and has one dependency, `thiserror`. Calling a model
 is your subject's job, so any provider works.
@@ -24,9 +25,9 @@ is your subject's job, so any provider works.
 ## Example
 
 ```rust
-use evaluate::{Case, Contains, Eval, Report};
+use evaluate::{Case, Contains, Error, Eval, Report};
 
-async fn capitals() -> Report {
+async fn capitals() -> Result<Report<&'static str>, Error> {
     let cases = [
         Case::new("france", "What is the capital of France?").with_expected("Paris"),
         Case::new("japan", "What is the capital of Japan?").with_expected("Tokyo"),
