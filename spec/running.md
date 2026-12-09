@@ -20,10 +20,14 @@ output or an error. It can be an async closure, an async function or a type of y
   before anything runs.
 - A run whose subject returns an error isn't scored. It counts as an error for every scorer, and the
   eval carries on.
+- A callback can see each run as soon as it has been scored, in the order they finish.
 - With 0 trials, nothing runs.
 - An eval can be spawned on a multithreaded runtime when its cases, subject and scorers allow it.
 
 ## Not obvious
+- Timeouts and retries are the subject's job: they need a timer, and only the subject knows what is
+  worth trying again. The recipes in the docs show how.
+- A panic in a subject ends the eval.
 - A subject's error isn't returned from the eval, because one timeout shouldn't throw away an hour
   of results. It's kept in the report.
 - One at a time is the default because providers limit how fast they can be called.

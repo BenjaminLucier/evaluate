@@ -73,6 +73,7 @@ pub struct Rubric<J> {
     name: String,
     criterion: String,
     judge: J,
+    show_expected: bool,
 }
 
 impl<J: Judge> Rubric<J> {
@@ -84,7 +85,16 @@ impl<J: Judge> Rubric<J> {
             name: name.into(),
             criterion: criterion.into(),
             judge,
+            show_expected: true,
         }
+    }
+
+    /// Doesn't show the judge the case's expected value. Use this when it isn't an example of a
+    /// good answer, such as a list of checks for another scorer.
+    #[must_use]
+    pub fn without_expected(mut self) -> Self {
+        self.show_expected = false;
+        self
     }
 
     fn prompt<I: Debug, O: Debug, E: Debug>(&self, case: &Case<I, E>, output: &O) -> String {
@@ -98,7 +108,7 @@ impl<J: Judge> Rubric<J> {
              Input: {:?}\n",
             case.input
         );
-        if let Some(expected) = &case.expected {
+        if let Some(expected) = case.expected.as_ref().filter(|_| self.show_expected) {
             writeln!(prompt, "Reference answer: {expected:?}").expect("writing to a String");
         }
         write!(

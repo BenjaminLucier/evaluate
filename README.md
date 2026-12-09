@@ -3,6 +3,7 @@
 Evaluation harness for LLM applications and agents.
 
 [API docs](https://docs.rs/evaluate) ·
+[Recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) ·
 [How it behaves](https://github.com/BenjaminLucier/evaluate/tree/main/spec) · [Changelog](CHANGELOG.md)
 
 > **Status:** experimental, `0.0.x`. Every release may break the API.

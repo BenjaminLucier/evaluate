@@ -27,6 +27,7 @@ cases and the cases with errors.
 - An eval can note metadata, such as the model or the prompt's version, and the report keeps it.
 - A case that fails any trial is a failing case, and is listed once. Cases with errors work the same
   way, and a case can be both.
+- The detailed printout (`{:#}`) lists every failed run with its reason and every error.
 - If nothing was scored, there is no mean and no pass rate.
 
 ## Not obvious

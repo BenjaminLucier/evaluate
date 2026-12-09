@@ -6,6 +6,8 @@
 //! The crate opens no files or connections and brings no async runtime: await
 //! [`Eval::run`] on whichever one you use.
 //!
+//! The [recipes] cover timeouts, retries, panics, checks per case, testing a judge and CI.
+//!
 //! # Features
 //!
 //! - `json`, off by default: read cases from JSONL with `Case::read_jsonl`, and save and load
@@ -93,6 +95,10 @@ pub use report::{ErroredRun, Failure, Outcome, Report, Run, ScorerReport};
 pub use score::Score;
 pub use scorer::{Contains, ExactMatch, Scorer};
 pub use subject::Subject;
+
+#[cfg(any(doc, doctest))]
+#[doc = include_str!("../docs/recipes.md")]
+pub mod recipes {}
 
 /// Compiles the README's example.
 #[cfg(doctest)]

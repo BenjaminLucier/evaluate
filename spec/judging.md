@@ -11,7 +11,8 @@ A rubric is a scorer with a name, one criterion and a judge. The judge is any mo
 prompt and returns a reply. The rubric writes the prompt and reads the verdict from the reply.
 
 ## Rules
-- The judge sees the case's input, its expected value if it has one, the output and the criterion.
+- The judge sees the case's input, its expected value if it has one, the output and the criterion. A
+  rubric can hide the expected value.
 - The reply's last line is the verdict, PASS or FAIL. Case and punctuation around it don't matter.
 - The lines before it are the score's reason, for passes too.
 - A pass is worth 1 and a fail 0.

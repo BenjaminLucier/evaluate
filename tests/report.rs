@@ -382,6 +382,38 @@ fn the_summary_counts_errors_apart_from_failures() {
 }
 
 #[test]
+fn the_detailed_summary_lists_each_run_with_its_reason() {
+    let subject = async |input: &&'static str| match *input {
+        "down" => Err(Error::subject("timed out")),
+        input => Ok(input),
+    };
+    let cases = ["fine", "wrong", "down"].map(|input| Case::<&str>::new(input, input));
+    let eval = Eval::new(cases, subject)
+        .check("right", |run| match *run.output {
+            "wrong" => Score::fail("It is wrong.\nVery wrong."),
+            _ => Score::pass(),
+        })
+        .check("never", |_| false);
+    let report = block_on(eval.run()).unwrap();
+    assert_eq!(
+        format!("{report:#}"),
+        "\
+right: mean 0.500, passed 1/2 (50.0%), 1 error
+  failing:
+    wrong, trial 1: It is wrong.
+      Very wrong.
+  errors:
+    down, trial 1: the subject failed: timed out
+never: mean 0.000, passed 0/2 (0.0%), 1 error
+  failing:
+    fine, trial 1
+    wrong, trial 1
+  errors:
+    down, trial 1: the subject failed: timed out"
+    );
+}
+
+#[test]
 fn an_eval_can_be_spawned_on_a_multithreaded_runtime() {
     fn assert_send<T: Send + 'static>(value: T) -> T {
         value
