@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/BenjaminLucier/evaluate/compare/v0.0.13...v0.0.14) - 2026-12-09
+
+### Added
+
+- score tool calls, retrieval and classes, add scorers and juries ([#27](https://github.com/BenjaminLucier/evaluate/pull/27))
+
 ## [0.0.13](https://github.com/BenjaminLucier/evaluate/compare/v0.0.12...v0.0.13) - 2026-12-09
 
 ### Added
