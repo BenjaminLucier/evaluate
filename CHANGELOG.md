@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/BenjaminLucier/evaluate/compare/v0.0.7...v0.0.8) - 2026-12-09
+
+### Added
+
+- check outputs with closures and judge parts of them ([#15](https://github.com/BenjaminLucier/evaluate/pull/15))
+
 ## [0.0.7](https://github.com/BenjaminLucier/evaluate/compare/v0.0.6...v0.0.7) - 2026-12-08
 
 ### Added
