@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/BenjaminLucier/evaluate/compare/v0.0.9...v0.0.10) - 2026-12-09
+
+### Added
+
+- score saved outputs again ([#19](https://github.com/BenjaminLucier/evaluate/pull/19))
+
 ## [0.0.9](https://github.com/BenjaminLucier/evaluate/compare/v0.0.8...v0.0.9) - 2026-12-09
 
 ### Added
