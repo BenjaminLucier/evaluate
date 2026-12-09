@@ -101,33 +101,43 @@ with `Rubric::without_expected`.
 
 # Is the judge any good?
 
-Label some answers yourself, then evaluate the judge: the subject is the rubric, and the expected
-value is your verdict.
+Take a saved report with one trial, label its answers yourself, and score it again with the judge
+and a check that passes on your label. Then see how often they agree.
 
 ```rust
-use evaluate::{Case, Context, Error, Eval, ExactMatch, Judge, Report, Rubric, Scorer};
+use evaluate::{Agreement, Case, Error, Eval, Judge, Report, Rubric};
 
-struct Labelled {
-    question: &'static str,
-    answer: &'static str,
-}
-
-async fn judge_the_judge(judge: impl Judge) -> Result<Report<bool>, Error> {
-    let rubric = Rubric::new("polite", "The answer is polite.", judge);
+async fn test_judge(
+    saved: Report<String>,
+    judge: impl Judge,
+) -> Result<Option<Agreement>, Error> {
+    // The saved report's cases, and whether you find each answer polite.
     let cases = [
-        Case::new("thanks", Labelled { question: "Any news?", answer: "Not yet, sorry!" })
-            .with_expected(true),
-        Case::new("rude", Labelled { question: "Any news?", answer: "Stop asking." })
-            .with_expected(false),
+        Case::new("late", "Where is my order?").with_expected(true),
+        Case::new("refund", "I want my money back.").with_expected(false),
     ];
-    let subject = async |labelled: &Labelled| {
-        let case = Case::<&str>::new("labelled", labelled.question);
-        let score = rubric.score(Context::new(&case, &labelled.answer)).await?;
-        Ok(score.passed())
-    };
-    Eval::new(cases, subject).scorer(ExactMatch).trials(3).run().await
+    let not_called = async |_: &&str| Err(Error::subject("rescoring doesn't call this"));
+
+    let report = Eval::new(cases, not_called)
+        .check("human", |run| run.case.expected == Some(true))
+        .scorer(Rubric::new("polite", "The answer is polite.", judge).without_expected())
+        .rescore(saved)
+        .await?;
+    Ok(report.agreement("human", "polite"))
 }
 ```
+
+Printing the result shows where the judge went wrong:
+
+```text
+polite against human: agreed on 47/50 (94.0%), kappa 0.805
+  passed 39/40 good and failed 8/10 bad
+  wrongly passed: refund, angry
+  wrongly failed: late
+```
+
+Don't go by the first percentage alone. When most answers are good, a judge that passes everything
+agrees with you most of the time and catches nothing. Include enough bad answers to tell.
 
 # Failing CI when scores drop
 

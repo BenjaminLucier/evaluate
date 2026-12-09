@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
+use crate::metric::short;
 use crate::report::as_f64;
-use crate::{Outcome, Report, ScorerReport};
+use crate::{Outcome, Report, Score};
 
 /// How many times the permutation test reshuffles the scores.
 const SHUFFLES: usize = 10_000;
@@ -10,15 +11,15 @@ const SHUFFLES: usize = 10_000;
 /// Below this p-value, a change is taken to be real.
 const SIGNIFICANT: f64 = 0.05;
 
-/// Differences this small come from rounding.
+/// Differences this small come from rounding, for values up to 1.
 const ROUNDING: f64 = 1e-9;
 
 impl<O> Report<O> {
-    /// Compares this report with an earlier one, scorer by scorer and case by case.
+    /// Compares this report with an earlier one, case by case, for each scorer and metric.
     ///
-    /// Scorers are matched by name and cases by id. Only cases that both reports have a score for
-    /// are compared, and errors are left out. So an outage can hide a change: a check in CI should
-    /// look at the errors and the uncompared cases too.
+    /// Scorers and metrics are matched by name and cases by id. Only cases that both reports have a
+    /// score for are compared, and errors are left out. So an outage can hide a change: a check in
+    /// CI should look at the errors and the uncompared cases too.
     ///
     /// ```
     /// use evaluate::{Report, Verdict};
@@ -33,19 +34,23 @@ impl<O> Report<O> {
     /// }
     /// ```
     pub fn compare<B>(&self, baseline: &Report<B>) -> Comparison {
-        let names = self.scorers().iter().map(ScorerReport::name);
-        let gone = baseline
-            .scorers()
-            .iter()
-            .map(ScorerReport::name)
-            .filter(|name| index_of(self, name).is_none());
-        let scorers = names
-            .chain(gone)
-            .map(|name| {
-                ScorerComparison::new(
+        let (old, new) = (baseline.names(), self.names());
+        let scorers = matched(&old.scorers, &new.scorers)
+            .map(|(name, before, after)| ScorerComparison {
+                name: name.clone(),
+                paired: Paired::new(
+                    &scores_by_case(baseline, before),
+                    &scores_by_case(self, after),
+                    ROUNDING,
+                ),
+            })
+            .collect();
+        let metrics = matched(&old.metrics, &new.metrics)
+            .map(|(name, before, after)| {
+                MetricComparison::new(
                     name,
-                    &scores_by_case(baseline, index_of(baseline, name)),
-                    &scores_by_case(self, index_of(self, name)),
+                    &values_by_case(baseline, before),
+                    &values_by_case(self, after),
                 )
             })
             .collect();
@@ -63,12 +68,24 @@ impl<O> Report<O> {
             })
             .filter(|change| change.before != change.after)
             .collect();
-        Comparison { metadata, scorers }
+        Comparison {
+            metadata,
+            scorers,
+            metrics,
+        }
     }
 }
 
-fn index_of<O>(report: &Report<O>, scorer: &str) -> Option<usize> {
-    report.scorers().iter().position(|s| s.name() == scorer)
+/// Every name with its index in both lists: the new ones in order, then any that are gone.
+fn matched<'a>(
+    old: &'a [String],
+    new: &'a [String],
+) -> impl Iterator<Item = (&'a String, Option<usize>, Option<usize>)> {
+    let index = |names: &[String], name| names.iter().position(|n| n == name);
+    let gone = old.iter().filter(|name| !new.contains(name));
+    new.iter()
+        .chain(gone)
+        .map(move |name| (name, index(old, name), index(new, name)))
 }
 
 /// How a [`Report`] differs from an earlier one, made by [`Report::compare`].
@@ -78,6 +95,7 @@ fn index_of<O>(report: &Report<O>, scorer: &str) -> Option<usize> {
 pub struct Comparison {
     metadata: Vec<MetadataChange>,
     scorers: Vec<ScorerComparison>,
+    metrics: Vec<MetricComparison>,
 }
 
 impl Comparison {
@@ -91,6 +109,11 @@ impl Comparison {
     pub fn scorers(&self) -> &[ScorerComparison] {
         &self.scorers
     }
+
+    /// Each metric's comparison, in the same order.
+    pub fn metrics(&self) -> &[MetricComparison] {
+        &self.metrics
+    }
 }
 
 impl fmt::Display for Comparison {
@@ -101,13 +124,16 @@ impl fmt::Display for Comparison {
             writeln!(f, "metadata {key}: {before} -> {after}")?;
         }
         if self.scorers.is_empty() {
-            return f.write_str("no scorers");
+            f.write_str("no scorers")?;
         }
         for (i, scorer) in self.scorers.iter().enumerate() {
             if i > 0 {
                 f.write_str("\n")?;
             }
             write!(f, "{scorer}")?;
+        }
+        for metric in &self.metrics {
+            write!(f, "\n{metric}")?;
         }
         Ok(())
     }
@@ -153,16 +179,22 @@ pub enum Verdict {
 /// One scorer's change from the baseline.
 ///
 /// The means here leave out the cases that weren't compared. Apart from that, they are
-/// [`ScorerReport::mean`].
+/// [`ScorerReport::mean`](crate::ScorerReport::mean).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScorerComparison {
     name: String,
+    paired: Paired,
+}
+
+/// The values of a scorer or a metric before and after, case by case.
+#[derive(Debug, Clone, PartialEq)]
+struct Paired {
     cases: usize,
     baseline_n: usize,
     n: usize,
     change: Option<Change>,
-    worse: Vec<String>,
-    better: Vec<String>,
+    lower: Vec<String>,
+    higher: Vec<String>,
     uncompared: Vec<String>,
 }
 
@@ -174,27 +206,35 @@ struct Change {
 }
 
 impl Change {
-    fn verdict(self) -> Verdict {
+    fn trend(self) -> Trend {
         if self.p_value >= SIGNIFICANT {
-            Verdict::Unclear
+            Trend::Unclear
         } else if self.after > self.before {
-            Verdict::Better
+            Trend::Higher
         } else {
-            Verdict::Worse
+            Trend::Lower
+        }
+    }
+
+    fn verdict(self) -> Verdict {
+        match self.trend() {
+            Trend::Higher => Verdict::Better,
+            Trend::Lower => Verdict::Worse,
+            Trend::Unclear => Verdict::Unclear,
         }
     }
 }
 
-impl ScorerComparison {
-    fn new(name: &str, before: &ByCase<'_>, after: &ByCase<'_>) -> Self {
+impl Paired {
+    /// Differences up to `rounding` count as none.
+    fn new(before: &ByCase<'_>, after: &ByCase<'_>, rounding: f64) -> Self {
         let mut comparison = Self {
-            name: name.to_owned(),
             cases: 0,
             baseline_n: 0,
             n: 0,
             change: None,
-            worse: Vec::new(),
-            better: Vec::new(),
+            lower: Vec::new(),
+            higher: Vec::new(),
             uncompared: Vec::new(),
         };
         let mut pairs = Vec::new();
@@ -205,10 +245,10 @@ impl ScorerComparison {
                 continue;
             }
             let difference = mean(after) - mean(before);
-            if difference < -ROUNDING {
-                comparison.worse.push((*id).to_owned());
-            } else if difference > ROUNDING {
-                comparison.better.push((*id).to_owned());
+            if difference < -rounding {
+                comparison.lower.push((*id).to_owned());
+            } else if difference > rounding {
+                comparison.higher.push((*id).to_owned());
             }
             comparison.cases += 1;
             comparison.baseline_n += before.len();
@@ -225,12 +265,14 @@ impl ScorerComparison {
             comparison.change = Some(Change {
                 before: pairs.iter().map(|(before, _)| mean(before)).sum::<f64>() / count,
                 after: pairs.iter().map(|(_, after)| mean(after)).sum::<f64>() / count,
-                p_value: p_value(&pairs),
+                p_value: p_value(&pairs, rounding),
             });
         }
         comparison
     }
+}
 
+impl ScorerComparison {
     /// The scorer's name.
     pub fn name(&self) -> &str {
         &self.name
@@ -238,28 +280,28 @@ impl ScorerComparison {
 
     /// How many cases were compared.
     pub fn cases(&self) -> usize {
-        self.cases
+        self.paired.cases
     }
 
     /// How many scored runs of the compared cases the baseline has.
     pub fn baseline_n(&self) -> usize {
-        self.baseline_n
+        self.paired.baseline_n
     }
 
     /// How many scored runs of the compared cases the report has. If this is below
     /// [`baseline_n`](Self::baseline_n) with the same number of trials, some ended in errors.
     pub fn n(&self) -> usize {
-        self.n
+        self.paired.n
     }
 
     /// The baseline's mean score over the compared cases, or `None` if there are none.
     pub fn baseline_mean(&self) -> Option<f64> {
-        self.change.map(|change| change.before)
+        self.paired.change.map(|change| change.before)
     }
 
     /// The report's mean score over the compared cases, or `None` if there are none.
     pub fn mean(&self) -> Option<f64> {
-        self.change.map(|change| change.after)
+        self.paired.change.map(|change| change.after)
     }
 
     /// How often chance alone would move the mean at least this far, up or down, from 0 to 1.
@@ -272,7 +314,7 @@ impl ScorerComparison {
     /// It can only be small with enough runs. If every score goes from 1 to 0, it takes 6 cases
     /// with one trial, or 1 case with 4 trials, to get below 0.05.
     pub fn p_value(&self) -> Option<f64> {
-        self.change.map(|change| change.p_value)
+        self.paired.change.map(|change| change.p_value)
     }
 
     /// Whether the scorer's mean really changed: [`Verdict::Unclear`] unless the
@@ -281,30 +323,30 @@ impl ScorerComparison {
     /// When nothing has changed, up to 1 in 20 verdicts will still say it has. With many scorers,
     /// expect a false alarm now and then.
     pub fn verdict(&self) -> Option<Verdict> {
-        self.change.map(Change::verdict)
+        self.paired.change.map(Change::verdict)
     }
 
     /// The ids of the cases whose mean score went down, by any amount. Each may be chance.
     pub fn worse_cases(&self) -> &[String] {
-        &self.worse
+        &self.paired.lower
     }
 
     /// The ids of the cases whose mean score went up, by any amount. Each may be chance.
     pub fn better_cases(&self) -> &[String] {
-        &self.better
+        &self.paired.higher
     }
 
     /// The ids of the cases that the scorer applies to in at least one report, but that don't have
     /// a score in both: the case is new or gone, the scorer is, it skips the case in one of them,
     /// or every trial ended in an error.
     pub fn uncompared_cases(&self) -> &[String] {
-        &self.uncompared
+        &self.paired.uncompared
     }
 }
 
 impl fmt::Display for ScorerComparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(change) = self.change else {
+        let Some(change) = self.paired.change else {
             return write!(f, "{}: nothing to compare", self.name);
         };
         let Change {
@@ -321,12 +363,12 @@ impl fmt::Display for ScorerComparison {
             f,
             "{}: mean {before:.3} -> {after:.3}, {verdict} \
              (p = {p_value:.4}, cases: {}, runs: {} -> {})",
-            self.name, self.cases, self.baseline_n, self.n
+            self.name, self.paired.cases, self.paired.baseline_n, self.paired.n
         )?;
         for (label, ids) in [
-            ("worse", &self.worse),
-            ("better", &self.better),
-            ("not compared", &self.uncompared),
+            ("worse", &self.paired.lower),
+            ("better", &self.paired.higher),
+            ("not compared", &self.paired.uncompared),
         ] {
             if !ids.is_empty() {
                 write!(f, "\n  {label}: {}", ids.join(", "))?;
@@ -336,14 +378,147 @@ impl fmt::Display for ScorerComparison {
     }
 }
 
-/// One scorer's scores for each case it applies to, in the report's order. A case with nothing but
-/// errors is there too, without any.
+/// Which way a metric went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trend {
+    /// The mean went up, by more than chance explains.
+    Higher,
+    /// The mean went down, by more than chance explains.
+    Lower,
+    /// Chance could explain the change, if there is one.
+    Unclear,
+}
+
+/// One metric's change from the baseline. Whether higher is better depends on the metric, so there
+/// is a [`Trend`] here and no [`Verdict`].
+///
+/// The means are the mean of each compared case's own mean. [`MetricReport::mean`] weighs every run
+/// the same and has all the cases, so it can differ.
+///
+/// [`MetricReport::mean`]: crate::MetricReport::mean
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetricComparison {
+    name: String,
+    paired: Paired,
+}
+
+impl MetricComparison {
+    fn new(name: &str, before: &ByCase<'_>, after: &ByCase<'_>) -> Self {
+        // A metric can be in fractions of a cent or in millions of tokens.
+        let values = before.cases.iter().chain(&after.cases);
+        let largest = values
+            .flat_map(|(_, values)| values)
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        Self {
+            name: name.to_owned(),
+            paired: Paired::new(before, after, ROUNDING * largest),
+        }
+    }
+
+    /// The metric's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// How many cases were compared: the ones with a value in both reports.
+    pub fn cases(&self) -> usize {
+        self.paired.cases
+    }
+
+    /// How many runs of the compared cases have a value in the baseline.
+    pub fn baseline_n(&self) -> usize {
+        self.paired.baseline_n
+    }
+
+    /// How many runs of the compared cases have a value in the report.
+    pub fn n(&self) -> usize {
+        self.paired.n
+    }
+
+    /// The baseline's mean over the compared cases, or `None` if there are none.
+    pub fn baseline_mean(&self) -> Option<f64> {
+        self.paired.change.map(|change| change.before)
+    }
+
+    /// The report's mean over the compared cases, or `None` if there are none.
+    pub fn mean(&self) -> Option<f64> {
+        self.paired.change.map(|change| change.after)
+    }
+
+    /// How often chance alone would move the mean at least this far, worked out like
+    /// [`ScorerComparison::p_value`].
+    pub fn p_value(&self) -> Option<f64> {
+        self.paired.change.map(|change| change.p_value)
+    }
+
+    /// Whether the mean really changed, and which way: [`Trend::Unclear`] unless the
+    /// [`p_value`](Self::p_value) is below 0.05. `None` if no case was compared.
+    ///
+    /// With enough runs, a change can be real and still too small to matter. Look at the means too.
+    pub fn trend(&self) -> Option<Trend> {
+        self.paired.change.map(Change::trend)
+    }
+
+    /// The ids of the cases that have a value in only one of the reports.
+    pub fn uncompared_cases(&self) -> &[String] {
+        &self.paired.uncompared
+    }
+}
+
+impl fmt::Display for MetricComparison {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(change) = self.paired.change else {
+            return write!(f, "{}: nothing to compare", self.name);
+        };
+        let Change {
+            before,
+            after,
+            p_value,
+        } = change;
+        let trend = match change.trend() {
+            Trend::Higher => "higher",
+            Trend::Lower => "lower",
+            Trend::Unclear => "could be chance",
+        };
+        write!(
+            f,
+            "{}: mean {} -> {}",
+            self.name,
+            short(before),
+            short(after)
+        )?;
+        if before > 0.0 {
+            write!(f, " ({:+.1}%)", (after / before - 1.0) * 100.0)?;
+        }
+        write!(
+            f,
+            ", {trend} (p = {p_value:.4}, cases: {}, runs: {} -> {})",
+            self.paired.cases, self.paired.baseline_n, self.paired.n
+        )?;
+        if !self.paired.uncompared.is_empty() {
+            write!(f, "\n  not compared: {}", self.paired.uncompared.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+/// A scorer's scores or a metric's values for each case, in the report's order.
+#[derive(Default)]
 struct ByCase<'a> {
     cases: Vec<(&'a str, Vec<f64>)>,
     index: HashMap<&'a str, usize>,
 }
 
-impl ByCase<'_> {
+impl<'a> ByCase<'a> {
+    /// Adds the case if it isn't there yet, and its value if there is one.
+    fn add(&mut self, id: &'a str, value: Option<f64>) {
+        let index = *self.index.entry(id).or_insert_with(|| {
+            self.cases.push((id, Vec::new()));
+            self.cases.len() - 1
+        });
+        self.cases[index].1.extend(value);
+    }
+
     fn has(&self, id: &str) -> bool {
         self.index.contains_key(id)
     }
@@ -353,26 +528,29 @@ impl ByCase<'_> {
     }
 }
 
-/// The scores of the scorer at index `scorer`. `None` is a scorer the report doesn't have.
+/// The scores of the scorer at index `scorer`, for each case it applies to. A case with nothing but
+/// errors is there too, without any. `None` is a scorer the report doesn't have.
 fn scores_by_case<O>(report: &Report<O>, scorer: Option<usize>) -> ByCase<'_> {
-    let mut by_case = ByCase {
-        cases: Vec::new(),
-        index: HashMap::new(),
-    };
-    let Some(scorer) = scorer else {
-        return by_case;
-    };
-    for run in report.runs() {
-        let outcome = &run.outcomes()[scorer];
-        if *outcome == Outcome::Skipped {
-            continue;
+    let mut by_case = ByCase::default();
+    if let Some(scorer) = scorer {
+        for run in report.runs() {
+            let outcome = &run.outcomes()[scorer];
+            if *outcome != Outcome::Skipped {
+                by_case.add(run.case_id(), outcome.score().map(Score::value));
+            }
         }
-        let index = *by_case.index.entry(run.case_id()).or_insert_with(|| {
-            by_case.cases.push((run.case_id(), Vec::new()));
-            by_case.cases.len() - 1
-        });
-        if let Some(score) = outcome.score() {
-            by_case.cases[index].1.push(score.value());
+    }
+    by_case
+}
+
+/// The values of the metric at index `metric`, for each case that has any.
+fn values_by_case<O>(report: &Report<O>, metric: Option<usize>) -> ByCase<'_> {
+    let mut by_case = ByCase::default();
+    if let Some(metric) = metric {
+        for run in report.runs() {
+            if let Some(value) = run.metrics()[metric] {
+                by_case.add(run.case_id(), Some(value));
+            }
         }
     }
     by_case
@@ -380,12 +558,12 @@ fn scores_by_case<O>(report: &Report<O>, scorer: Option<usize>) -> ByCase<'_> {
 
 /// A two-sided permutation test on the mean change per case, shuffling within each case. Each pair
 /// is a case's scores before and after.
-fn p_value(pairs: &[(&[f64], &[f64])]) -> f64 {
+fn p_value(pairs: &[(&[f64], &[f64])], rounding: f64) -> f64 {
     let observed: f64 = pairs
         .iter()
         .map(|(before, after)| mean(after) - mean(before))
         .sum();
-    let at_least = observed.abs() - ROUNDING;
+    let at_least = observed.abs() - rounding;
 
     let mut pools: Vec<Pool> = pairs
         .iter()
@@ -394,7 +572,7 @@ fn p_value(pairs: &[(&[f64], &[f64])]) -> f64 {
         .filter(|pool| {
             pool.scores
                 .iter()
-                .any(|score| (score - pool.scores[0]).abs() > ROUNDING)
+                .any(|score| (score - pool.scores[0]).abs() > rounding)
         })
         .collect();
     let mut random = Random(0);

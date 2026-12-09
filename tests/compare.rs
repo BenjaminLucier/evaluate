@@ -8,7 +8,8 @@ use std::future::ready;
 
 use common::block_on;
 use evaluate::{
-    Case, Context, Error, Eval, Report, Score, Scorer, ScorerComparison, Verdict, when,
+    Case, Context, Error, Eval, MetricComparison, Report, Score, Scorer, ScorerComparison, Trend,
+    Verdict, when,
 };
 
 /// Uses the output as the score, under any name.
@@ -267,4 +268,61 @@ fn metadata_that_differs_is_listed_first() {
         "metadata judge: x -> not set\nmetadata model: small -> large\n\
          metadata prompt: not set -> v2\nno scorers"
     );
+}
+
+/// Compares a metric with one value per case in each report. A negative value is a failed run.
+fn compare_metric(before: &[f64], after: &[f64]) -> MetricComparison {
+    let report = |values: &[f64]| {
+        let case = |(i, value): (usize, &f64)| Case::<f64>::new(i.to_string(), *value);
+        let subject = async |value: &f64| {
+            if *value < 0.0 {
+                return Err(Error::subject("timed out"));
+            }
+            Ok(*value)
+        };
+        let eval = Eval::new(values.iter().enumerate().map(case), subject);
+        block_on(eval.metric("cost", |run| *run.output).run()).unwrap()
+    };
+    report(after).compare(&report(before)).metrics()[0].clone()
+}
+
+#[test]
+fn a_metric_goes_higher_or_lower_whatever_its_size() {
+    for size in [1e-12, 1.0, 1e12] {
+        let [low, high] = [[size; 8], [size * 1.5; 8]];
+        let up = compare_metric(&low, &high);
+        assert_eq!(up.trend(), Some(Trend::Higher), "{size}");
+        assert!((up.mean().unwrap() / up.baseline_mean().unwrap() - 1.5).abs() < 1e-9);
+        assert_eq!(compare_metric(&high, &low).trend(), Some(Trend::Lower));
+        assert_eq!(compare_metric(&low, &low).p_value(), Some(1.0));
+    }
+    assert_eq!(compare_metric(&[0.0; 8], &[0.0; 8]).p_value(), Some(1.0));
+}
+
+#[test]
+fn a_metric_is_compared_on_the_cases_with_a_value_in_both_reports() {
+    let cost = compare_metric(&[1.0, 2.0, -1.0, -1.0], &[2.0, -1.0, 3.0, -1.0]);
+    assert_eq!((cost.cases(), cost.baseline_n(), cost.n()), (1, 1, 1));
+    assert_eq!(cost.uncompared_cases(), ["2", "1"]);
+    assert_eq!(
+        cost.to_string(),
+        "cost: mean 1 -> 2 (+100.0%), could be chance (p = 1.0000, cases: 1, runs: 1 -> 1)
+  not compared: 2, 1"
+    );
+}
+
+#[test]
+fn a_metric_that_only_one_report_has_is_listed() {
+    let subject = async |(): &()| Ok(());
+    let eval = || Eval::new([Case::<()>::new("a", ())], subject).check("ok", |_| true);
+    let without = block_on(eval().run()).unwrap();
+    let with = block_on(eval().metric("cost", |_| 1.0).run()).unwrap();
+    for comparison in [with.compare(&without), without.compare(&with)] {
+        assert_eq!(comparison.metrics()[0].trend(), None);
+        assert!(
+            comparison
+                .to_string()
+                .ends_with("\ncost: nothing to compare")
+        );
+    }
 }

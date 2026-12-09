@@ -71,6 +71,7 @@
 #![deny(missing_docs)]
 
 mod adapters;
+mod agreement;
 mod case;
 mod compare;
 mod concurrent;
@@ -88,8 +89,9 @@ mod scorers;
 mod subject;
 
 pub use adapters::{Check, Named, On, When, named, on, when};
+pub use agreement::Agreement;
 pub use case::Case;
-pub use compare::{Comparison, MetadataChange, ScorerComparison, Verdict};
+pub use compare::{Comparison, MetadataChange, MetricComparison, ScorerComparison, Trend, Verdict};
 pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;

@@ -260,7 +260,17 @@ pub struct ScorerReport {
 struct CaseTotal {
     id: String,
     n: usize,
+    passed: usize,
     total: f64,
+}
+
+impl CaseTotal {
+    /// The share of the ways to pick `k` of the runs where all of them are among `wanted` runs, or
+    /// `None` if there are fewer than `k` runs.
+    fn all_among(&self, wanted: usize, k: usize) -> Option<f64> {
+        let pick = |i| as_f64(wanted.saturating_sub(i)) / as_f64(self.n - i);
+        (k <= self.n).then(|| (0..k).map(pick).product())
+    }
 }
 
 impl ScorerReport {
@@ -291,11 +301,13 @@ impl ScorerReport {
         match self.cases.last_mut() {
             Some(case) if case.id == run.case_id => {
                 case.n += 1;
+                case.passed += usize::from(score.passed());
                 case.total += score.value();
             }
             _ => self.cases.push(CaseTotal {
                 id: run.case_id.clone(),
                 n: 1,
+                passed: usize::from(score.passed()),
                 total: score.value(),
             }),
         }
@@ -369,6 +381,39 @@ impl ScorerReport {
         (n > 0).then(|| as_f64(self.passed) / as_f64(n))
     }
 
+    /// How likely `k` trials of a case are to all pass, from 0 to 1, as a mean over the cases. Also
+    /// known as pass^k. It shows whether you can rely on the subject: one that passes 90% of the
+    /// time gets through 8 trials in a row only 43% of the time.
+    ///
+    /// It is worked out from every way to pick `k` of a case's scored runs, so `k` can be lower
+    /// than the number of trials. Cases with fewer than `k` scored runs are left out, and it is
+    /// `None` if that leaves no cases.
+    pub fn all_pass(&self, k: usize) -> Option<f64> {
+        self.mean_over_cases(|case| case.all_among(case.passed, k))
+    }
+
+    /// How likely at least one of `k` trials of a case is to pass, from 0 to 1, as a mean over the
+    /// cases. Also known as pass@k. It is for subjects that get several tries, where something
+    /// picks the good one.
+    ///
+    /// It is worked out like [`all_pass`](Self::all_pass), and leaves out the same cases.
+    pub fn any_pass(&self, k: usize) -> Option<f64> {
+        self.mean_over_cases(|case| Some(1.0 - case.all_among(case.n - case.passed, k)?))
+    }
+
+    fn mean_over_cases(&self, value: impl Fn(&CaseTotal) -> Option<f64>) -> Option<f64> {
+        let values: Vec<_> = self.cases.iter().filter_map(value).collect();
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / as_f64(values.len()))
+    }
+
+    /// The ids of the cases that passed some trials and failed others, in the order of the eval's
+    /// cases. They are in [`failing_cases`](Self::failing_cases) too.
+    pub fn flaky_cases(&self) -> Vec<&str> {
+        let flaky = |case: &&CaseTotal| 0 < case.passed && case.passed < case.n;
+        let cases = self.cases.iter().filter(flaky);
+        cases.map(|case| case.id.as_str()).collect()
+    }
+
     /// Every scored run that failed, in the order of [`Report::runs`].
     pub fn failures(&self) -> &[Failure] {
         &self.failures
@@ -394,6 +439,26 @@ impl ScorerReport {
 }
 
 impl ScorerReport {
+    /// The flaky cases, and how likely all or any trials are to pass. That is for as many trials as
+    /// every case has, so that no case is left out.
+    fn fmt_flaky(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let flaky = self.flaky_cases();
+        if flaky.is_empty() {
+            return Ok(());
+        }
+        write!(f, "\n  flaky: {}", flaky.join(", "))?;
+        let k = self.cases.iter().map(|case| case.n).min().unwrap_or(0);
+        match (self.all_pass(k), self.any_pass(k)) {
+            (Some(all), Some(any)) if k > 1 => write!(
+                f,
+                "\n  over {k} trials: all pass {:.1}%, at least one passes {:.1}%",
+                all * 100.0,
+                any * 100.0
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn fmt_details(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.failures.is_empty() {
             f.write_str("\n  failing:")?;
@@ -434,7 +499,8 @@ impl fmt::Display for ScorerReport {
             write!(f, ", {} skipped", self.skipped)?;
         }
         if f.alternate() {
-            return self.fmt_details(f);
+            self.fmt_details(f)?;
+            return self.fmt_flaky(f);
         }
         if !self.failures.is_empty() {
             write!(f, "\n  failing: {}", self.failing_cases().join(", "))?;
@@ -442,7 +508,7 @@ impl fmt::Display for ScorerReport {
         if !self.errors.is_empty() {
             write!(f, "\n  errors: {}", self.errored_cases().join(", "))?;
         }
-        Ok(())
+        self.fmt_flaky(f)
     }
 }
 
@@ -511,7 +577,7 @@ impl ErroredRun {
 }
 
 /// Each id once. Runs are recorded case by case, so an id's repeats are neighbours.
-fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+pub(crate) fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut ids: Vec<_> = ids.collect();
     ids.dedup();
     ids
