@@ -35,6 +35,16 @@ impl Score {
         })
     }
 
+    /// A score whose value the crate worked out, and knows to be from 0 to 1.
+    pub(crate) fn measured(value: f64, passed: bool) -> Self {
+        debug_assert!((0.0..=1.0).contains(&value), "{value} is not from 0 to 1");
+        Self {
+            value,
+            passed,
+            reason: None,
+        }
+    }
+
     /// A pass, worth 1.
     pub fn pass() -> Self {
         Self {

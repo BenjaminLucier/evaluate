@@ -100,3 +100,84 @@ where
         }))
     }
 }
+
+/// Passes when the output is a number within a tolerance of the expected one. A case without an
+/// expected value fails, and so does NaN.
+///
+/// The output and the expected value can be any number type that converts to `f64` without loss,
+/// such as `f32`, `i32` or `u32`.
+///
+/// ```
+/// use evaluate::{Case, Context, Scorer, Within};
+///
+/// # fn block_on<F: Future>(future: F) -> F::Output {
+/// #     let mut future = std::pin::pin!(future);
+/// #     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+/// #     loop {
+/// #         if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+/// #             return output;
+/// #         }
+/// #     }
+/// # }
+/// let case = Case::new("pi", "What is pi to two decimals?").with_expected(3.14);
+/// let score = block_on(Within::absolute(0.01).score(Context::new(&case, &3.141_59)))?;
+/// assert!(score.passed());
+/// # Ok::<(), evaluate::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Within {
+    absolute: f64,
+    relative: f64,
+}
+
+impl Within {
+    /// Passes outputs at most `tolerance` away from the expected value.
+    pub fn absolute(tolerance: f64) -> Self {
+        Self {
+            absolute: tolerance,
+            relative: 0.0,
+        }
+    }
+
+    /// Passes outputs at most this share of the expected value away from it: with 0.05, 95 and 105
+    /// pass for 100.
+    pub fn relative(share: f64) -> Self {
+        Self {
+            absolute: 0.0,
+            relative: share,
+        }
+    }
+
+    /// Also passes outputs within `share` of the expected value, for a scorer made with
+    /// [`absolute`](Self::absolute). An output passes if either tolerance allows it.
+    #[must_use]
+    pub fn or_relative(mut self, share: f64) -> Self {
+        self.relative = share;
+        self
+    }
+}
+
+impl<I, O, E> Scorer<I, O, E> for Within
+where
+    O: Copy + Into<f64>,
+    E: Copy + Into<f64>,
+{
+    fn name(&self) -> &'static str {
+        "within"
+    }
+
+    fn score(&self, context: Context<'_, I, O, E>) -> impl Future<Output = Result<Score, Error>> {
+        let Context { case, output, .. } = context;
+        let Some(expected) = case.expected else {
+            return ready(Ok(Score::fail(NO_EXPECTED)));
+        };
+        let (output, expected): (f64, f64) = ((*output).into(), expected.into());
+        let tolerance = self.absolute.max(self.relative * expected.abs());
+        let off = (output - expected).abs();
+        ready(Ok(if off <= tolerance {
+            Score::pass()
+        } else {
+            Score::fail(format!("{output} is {off} away from {expected}"))
+        }))
+    }
+}

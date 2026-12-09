@@ -1,6 +1,6 @@
 ---
-code: [src/judge.rs]
-tests: [tests/judge.rs]
+code: [src/judge.rs, src/jury.rs]
+tests: [tests/judge.rs, tests/jury.rs]
 ---
 # Judging with a model
 
@@ -19,6 +19,11 @@ prompt and returns a reply. The rubric writes the prompt and reads the verdict f
 - A judge that returns an error, or whose reply doesn't end with a verdict, is an error and not a
   fail.
 
+- A jury is a judge made of several judges. It asks them all at once and replies with the verdict
+  that more than half of them gave, after how many agreed and their reasons.
+- Verdicts are compared without case or the punctuation around them.
+- Without a majority the jury returns an error. A judge that fails counts as a vote for nothing.
+
 ## Not obvious
 - There is no 1 to 10 scale. Models use one unevenly, and someone has to pick the number that
   passes. Several rubrics with one criterion each say more.
@@ -27,3 +32,7 @@ prompt and returns a reply. The rubric writes the prompt and reads the verdict f
   structs as well as text, and text can't break out of its quotes to pose as part of the prompt. An
   answer can still try to talk the judge round.
 - A judge makes mistakes. Compare its verdicts with your own on some cases before relying on it.
+- A jury makes fewer mistakes than one judge when its judges make different ones, so different
+  models help more than asking one model again. An odd number avoids ties.
+- A jury works with any rubric or comparison because it votes on the last line of the replies, not
+  on PASS or FAIL.

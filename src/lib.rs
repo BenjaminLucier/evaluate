@@ -73,6 +73,7 @@
 mod adapters;
 mod agreement;
 mod case;
+mod classes;
 mod compare;
 mod concurrent;
 mod context;
@@ -81,30 +82,41 @@ mod eval;
 #[cfg(feature = "json")]
 mod json;
 mod judge;
+mod jury;
+mod lists;
 mod metric;
 mod pairwise;
 mod report;
+mod retrieval;
 mod sample_size;
 mod score;
 mod scorer;
 mod scorers;
 mod subject;
+#[cfg(feature = "json")]
+mod valid_json;
 
 pub use adapters::{Check, Named, On, When, named, on, when};
 pub use agreement::Agreement;
 pub use case::Case;
+pub use classes::Classes;
 pub use compare::{Comparison, MetadataChange, MetricComparison, ScorerComparison, Trend, Verdict};
 pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;
 pub use judge::{Judge, Rubric};
+pub use jury::Jury;
+pub use lists::{Overlap, ToolCalls};
 pub use metric::{Measured, MetricReport};
 pub use pairwise::Pairwise;
 pub use report::{ErroredRun, Failure, Outcome, Report, Run, ScorerReport};
+pub use retrieval::Retrieval;
 pub use sample_size::{cases_for_margin, cases_to_detect};
 pub use score::Score;
-pub use scorer::{Contains, ExactMatch, Scorer};
+pub use scorer::{Contains, ExactMatch, Scorer, Within};
 pub use subject::Subject;
+#[cfg(feature = "json")]
+pub use valid_json::ValidJson;
 
 #[cfg(any(doc, doctest))]
 #[doc = include_str!("../docs/recipes.md")]
