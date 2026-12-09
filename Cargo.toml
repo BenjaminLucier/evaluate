@@ -1,6 +1,6 @@
 [package]
 name = "evaluate"
-version = "0.0.13"
+version = "0.0.14"
 edition = "2024"
 # Async closures and `AsyncFn` (1.85). The MSRV job checks it; raised only in its own commit.
 rust-version = "1.85"
