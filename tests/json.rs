@@ -262,3 +262,34 @@ fn a_bad_line_in_a_log_is_an_error_that_names_it() {
     );
     assert!(cause(Run::<u32>::read_jsonl(&log()[..])).starts_with("line 2: invalid type"));
 }
+
+#[derive(Debug, serde::Deserialize)]
+#[expect(dead_code, reason = "only read to check that it parses")]
+struct Order {
+    item: String,
+    quantity: u32,
+}
+
+fn valid_json<T: serde::de::DeserializeOwned>(
+    scorer: evaluate::ValidJson<T>,
+    output: &str,
+) -> Score {
+    let case = Case::<()>::new("c", ());
+    block_on(scorer.score(Context::new(&case, &output))).unwrap()
+}
+
+#[test]
+fn valid_json_passes_any_json_value() {
+    assert!(valid_json(evaluate::ValidJson::any(), "[1, \"two\", null]").passed());
+    assert!(!valid_json(evaluate::ValidJson::any(), "{\"a\": 1,}").passed());
+}
+
+#[test]
+fn valid_json_of_a_type_needs_the_fields_that_type_has() {
+    let order = evaluate::ValidJson::<Order>::new();
+    assert!(valid_json(order, r#"{"item": "pen", "quantity": 3}"#).passed());
+    assert_eq!(
+        valid_json(order, r#"{"item": "pen"}"#),
+        Score::fail("missing field `quantity` at line 1 column 15")
+    );
+}

@@ -63,10 +63,11 @@ little about the next one.
 
 ## Agents
 
-Return what the agent did along with its answer, and check both:
+Return what the agent did along with its answer, and check both. `ToolCalls` checks the calls
+exactly, in order, in any order, or for the ones that must be there:
 
 ```rust
-use evaluate::{Case, Contains, Error, Eval, Report, on};
+use evaluate::{Case, Contains, Error, Eval, Report, ToolCalls, on};
 
 struct Reply {
     text: String,
@@ -84,7 +85,7 @@ async fn searches_first() -> Result<Report<Reply>, Error> {
 
     Eval::new(cases, agent)
         .scorer(on(|reply: &Reply| &reply.text, Contains))
-        .check("searched", |run| run.output.tools.iter().any(|tool| tool == "search"))
+        .check("searched", |run| ToolCalls::includes().compare(&run.output.tools, &["search"]))
         .metric("tokens", |run| f64::from(run.output.tokens))
         .run()
         .await
@@ -116,6 +117,7 @@ async fn support_replies() -> Result<Report<&'static str>, Error> {
 ```
 
 To find out whether the judge is any good, `Report::agreement` compares it with your own labels.
+A `Jury` of several judges, best from different models, votes and makes fewer mistakes.
 
 `Pairwise` asks the judge which of two answers is better instead, such as the new version's and the
 current one's. It asks in both orders, since judges tend to prefer whichever answer comes first.
@@ -150,7 +152,10 @@ scorer's results work it out from the real scores.
 
 | | |
 |---|---|
-| **Scoring** | `ExactMatch`, `Contains`, `Rubric`, `Pairwise`, `check` or your own `Scorer` |
+| **Scoring** | `ExactMatch`, `Contains`, `Within`, `Overlap`, `ValidJson`, `check` or your own |
+| **Judging** | `Rubric` for one answer and `Pairwise` for two, with one model or a `Jury` |
+| **Agents and RAG** | `ToolCalls` for an agent's tools, `Retrieval` for hit rate, MRR and nDCG |
+| **Classifiers** | A confusion matrix with precision, recall and F1 for each class |
 | **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
 | **Running** | Trials, a concurrency limit and a callback for progress |
 | **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |
