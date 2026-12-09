@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::sample_size;
 use crate::scorers::Names;
 use crate::{Error, MetricReport, Score};
 
@@ -333,6 +334,11 @@ impl ScorerReport {
         self.cases.iter().map(|case| case.n).sum()
     }
 
+    /// How many cases have at least one scored run. The mean and the interval rest on these.
+    pub fn cases(&self) -> usize {
+        self.cases.len()
+    }
+
     /// How many runs were skipped, because the scorer doesn't
     /// [apply](crate::Scorer::applies_to) to their case.
     pub fn skipped(&self) -> usize {
@@ -361,6 +367,14 @@ impl ScorerReport {
     /// This is the "plus four" interval, worked out from each case's mean with two perfect scores
     /// and two zeros added. Without those, a few cases that all pass would leave no doubt at all.
     pub fn interval(&self) -> Option<(f64, f64)> {
+        let (mean, variance) = self.spread()?;
+        let margin = 1.96 * (variance / as_f64(self.cases.len() + 4)).sqrt();
+        Some(((mean - margin).max(0.0), (mean + margin).min(1.0)))
+    }
+
+    /// The mean and the variance of the case means, with two perfect scores and two zeros added,
+    /// or `None` if nothing was scored.
+    fn spread(&self) -> Option<(f64, f64)> {
         if self.cases.is_empty() {
             return None;
         }
@@ -368,8 +382,28 @@ impl ScorerReport {
         let n = as_f64(self.cases.len() + 4);
         let mean = scores().sum::<f64>() / n;
         let variance = scores().map(|score| (score - mean).powi(2)).sum::<f64>() / n;
-        let margin = 1.96 * (variance / n).sqrt();
-        Some(((mean - margin).max(0.0), (mean + margin).min(1.0)))
+        Some((mean, variance))
+    }
+
+    /// How many cases like these, with as many trials, the [`interval`](Self::interval) needs to
+    /// reach no further than `margin` either side of the mean. `None` if nothing was scored, or
+    /// unless `margin` is above 0 and at most 1.
+    ///
+    /// It goes by how much the case means vary here, so a first run of 20 or 30 cases makes it
+    /// worth trusting. Before any run, [`cases_for_margin`](crate::cases_for_margin) gives a number
+    /// that holds whatever the scores.
+    ///
+    /// ```
+    /// use evaluate::Report;
+    ///
+    /// fn more_cases(report: &Report<String>) -> Option<usize> {
+    ///     let needed = report.scorers()[0].cases_for_margin(0.05)?;
+    ///     Some(needed.saturating_sub(report.scorers()[0].cases()))
+    /// }
+    /// ```
+    pub fn cases_for_margin(&self, margin: f64) -> Option<usize> {
+        let (_, variance) = self.spread()?;
+        sample_size::for_margin(variance, margin)
     }
 
     /// The share of scored runs that passed, from 0 to 1, or `None` if nothing was scored.

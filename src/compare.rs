@@ -3,6 +3,7 @@ use std::fmt;
 
 use crate::metric::short;
 use crate::report::as_f64;
+use crate::sample_size;
 use crate::{Outcome, Report, Score};
 
 /// How many times the permutation test reshuffles the scores.
@@ -193,6 +194,8 @@ struct Paired {
     baseline_n: usize,
     n: usize,
     change: Option<Change>,
+    /// Each compared case's mean after, less its mean before.
+    differences: Vec<f64>,
     lower: Vec<String>,
     higher: Vec<String>,
     uncompared: Vec<String>,
@@ -233,6 +236,7 @@ impl Paired {
             baseline_n: 0,
             n: 0,
             change: None,
+            differences: Vec::new(),
             lower: Vec::new(),
             higher: Vec::new(),
             uncompared: Vec::new(),
@@ -250,6 +254,7 @@ impl Paired {
             } else if difference > rounding {
                 comparison.higher.push((*id).to_owned());
             }
+            comparison.differences.push(difference);
             comparison.cases += 1;
             comparison.baseline_n += before.len();
             comparison.n += after.len();
@@ -324,6 +329,39 @@ impl ScorerComparison {
     /// expect a false alarm now and then.
     pub fn verdict(&self) -> Option<Verdict> {
         self.paired.change.map(Change::verdict)
+    }
+
+    /// How many cases like these, with as many trials, a comparison needs to call a change of
+    /// `change` in the mean better or worse about 80% of the time. `None` if no case was compared,
+    /// or unless `change` is above 0 and at most 1.
+    ///
+    /// It goes by how much the scores moved from case to case here, with a case that went from 0
+    /// to 1 and one that went from 1 to 0 added, so that a first comparison where nothing moved
+    /// doesn't promise too much. A first comparison of 20 or 30 cases makes it worth trusting.
+    /// Before any comparison, [`cases_to_detect`](crate::cases_to_detect) gives a number that
+    /// holds whatever the scores.
+    ///
+    /// ```
+    /// use evaluate::Report;
+    ///
+    /// fn cases_to_find_a_small_change(report: &Report<String>, baseline: &Report<String>) {
+    ///     for scorer in report.compare(baseline).scorers() {
+    ///         if let Some(cases) = scorer.cases_to_detect(0.05) {
+    ///             println!("{}: {cases} cases", scorer.name());
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn cases_to_detect(&self, change: f64) -> Option<usize> {
+        let differences = &self.paired.differences;
+        if differences.is_empty() {
+            return None;
+        }
+        let values = || differences.iter().copied().chain([-1.0, 1.0]);
+        let n = as_f64(differences.len() + 2);
+        let mean = values().sum::<f64>() / n;
+        let variance = values().map(|value| (value - mean).powi(2)).sum::<f64>() / n;
+        sample_size::to_detect(variance, change)
     }
 
     /// The ids of the cases whose mean score went down, by any amount. Each may be chance.
