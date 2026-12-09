@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.11](https://github.com/BenjaminLucier/evaluate/compare/v0.0.10...v0.0.11) - 2026-12-09
+
+### Added
+
+- resume evals, add metrics, intervals and results by tag ([#21](https://github.com/BenjaminLucier/evaluate/pull/21))
+
 ## [0.0.10](https://github.com/BenjaminLucier/evaluate/compare/v0.0.9...v0.0.10) - 2026-12-09
 
 ### Added
