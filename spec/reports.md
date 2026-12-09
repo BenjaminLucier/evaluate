@@ -18,6 +18,9 @@ cases and the cases with errors.
 A mean comes with a 95% confidence interval: where it would be with many more cases like these. A
 report can be narrowed down to the cases with one tag, and printing it shows each tag's mean.
 
+With several trials, a scorer also has its flaky cases, and how likely k trials of a case are to all
+pass (pass^k) or to pass at least once (pass@k).
+
 A metric is a number of your own for each run, such as its cost. The report has the total, the mean,
 the lowest and the highest.
 
@@ -33,6 +36,10 @@ the lowest and the highest.
 - An eval can note metadata, such as the model or the prompt's version, and the report keeps it.
 - A case that fails any trial is a failing case, and is listed once. Cases with errors work the same
   way, and a case can be both.
+- A flaky case passed some of its scored trials and failed others.
+- pass^k and pass@k are worked out for each case from every way to pick k of its scored trials, and
+  averaged over the cases. Cases with fewer than k scored trials are left out.
+- If there are flaky cases, printing shows both for the number of trials that every case has.
 - The detailed printout (`{:#}`) lists every failed run with its reason and every error.
 - The interval uses one mean per case, with two perfect scores and two zeros added. It never goes
   outside 0 to 1.
@@ -53,7 +60,8 @@ the lowest and the highest.
   intervals can overlap when the comparison finds a real change.
 - Trials of a case aren't separate evidence about other cases, so the interval counts cases.
 - What a failed run cost isn't counted, because the subject returned no output to read it from.
-- Comparing two reports doesn't cover metrics.
+- A high mean can hide an unreliable subject. One that passes 90% of the time gets through 8 trials
+  in a row only 43% of the time.
 - There is no overall "passed" result. An eval that ran nothing has no failures either, and
   shouldn't look like a success.
 - Errors are kept as text, so a report can be cloned and compared.

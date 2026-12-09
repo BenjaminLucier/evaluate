@@ -115,6 +115,8 @@ async fn support_replies() -> Result<Report<&'static str>, Error> {
 }
 ```
 
+To find out whether the judge is any good, `Report::agreement` compares it with your own labels.
+
 ## Did it get better?
 
 Compare with an earlier report, for example after changing the prompt:
@@ -145,6 +147,7 @@ The [recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete
 | **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
 | **Running** | Trials, a concurrency limit and a callback for progress |
 | **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |
+| **Reliability** | Flaky cases, and how often all (pass^k) or any (pass@k) of k trials pass |
 | **Saving money** | `resume` an interrupted eval, or `rescore` saved outputs with a new rubric |
 | **Files**, with the `json` feature | Cases from JSONL, a log of runs, and saved reports |
 

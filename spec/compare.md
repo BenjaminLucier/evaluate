@@ -15,6 +15,8 @@ The p-value comes from a permutation test. If nothing changed, a case's old and 
 interchangeable. So the test shuffles them within each case 10,000 times, and counts how often the
 mean moves at least as far as it really did.
 
+Metrics are compared the same way, but go higher or lower instead of better or worse.
+
 ## Rules
 - A case is compared when both reports have at least one score for it. Errors are left out.
 - Every compared case weighs the same, however many of its trials were scored.
@@ -23,9 +25,12 @@ mean moves at least as far as it really did.
 - A case that the scorer applies to in either report, but that isn't scored in both, is listed as
   not compared.
 - Metadata that differs between the reports is listed.
-- A scorer that only one report has is listed, with nothing to compare and no verdict.
+- A metric is compared on the cases that have a value in both reports. Cases with a value in only
+  one are listed as not compared.
+- A scorer or metric that only one report has is listed, with nothing to compare and no verdict.
 
 ## Not obvious
+- Higher is bad for a cost and good for a speed, so a metric gets no verdict.
 - Unclear doesn't mean unchanged. If every score drops from 1 to 0, it still takes 6 cases with one
   trial, or 1 case with 4 trials, to be sure.
 - The test asks whether the subject changed on these cases, not how it would do on others.

@@ -121,7 +121,7 @@ impl fmt::Display for MetricReport {
 
 /// The number with four significant digits, or without decimals from 1000 up. Metrics can be
 /// fractions of a cent or millions of tokens.
-fn short(value: f64) -> String {
+pub(crate) fn short(value: f64) -> String {
     let size = value.abs();
     if size >= 1000.0 || size == 0.0 {
         return format!("{value:.0}");

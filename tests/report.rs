@@ -434,3 +434,56 @@ fn an_eval_can_be_spawned_on_a_multithreaded_runtime() {
     let report = block_on(assert_send(eval.run())).unwrap();
     assert_eq!(report.scorers()[0].pass_rate(), Some(1.0));
 }
+
+/// A report of a check, with how many of each case's trials pass.
+fn passing<const N: usize>(cases: [(&'static str, usize); N], trials: usize) -> Report<()> {
+    let cases = cases.map(|(id, passing)| Case::<usize>::new(id, passing));
+    let eval = Eval::new(cases, async |_: &usize| Ok(()))
+        .check("passes", |run| run.trial <= run.case.input)
+        .trials(trials);
+    block_on(eval.run()).unwrap()
+}
+
+#[test]
+fn all_pass_and_any_pass_average_over_every_choice_of_trials() {
+    let close = |value: Option<f64>, expected: f64| (value.unwrap() - expected).abs() < 1e-9;
+    let report = passing([("always", 4), ("half", 2), ("never", 0)], 4);
+    let passes = &report.scorers()[0];
+    // Of the 6 ways to pick two of "half"'s trials, 1 has only passes and 5 have at least one.
+    assert!(close(passes.all_pass(2), (1.0 + 1.0 / 6.0) / 3.0));
+    assert!(close(passes.any_pass(2), (1.0 + 5.0 / 6.0) / 3.0));
+    assert!(close(passes.all_pass(1), 0.5));
+    assert!(close(passes.any_pass(1), 0.5));
+    assert!(close(passes.all_pass(4), 1.0 / 3.0));
+    assert!(close(passes.any_pass(4), 2.0 / 3.0));
+    assert_eq!((passes.all_pass(5), passes.any_pass(5)), (None, None));
+    assert_eq!(passes.flaky_cases(), ["half"]);
+}
+
+#[test]
+fn cases_that_lost_too_many_trials_are_left_out_of_all_pass() {
+    let calls = Cell::new(0);
+    let subject = async |id: &&'static str| {
+        calls.set(calls.get() + 1);
+        if *id == "down" && calls.get() > 1 {
+            return Err(Error::subject("timed out"));
+        }
+        Ok(*id)
+    };
+    let cases = ["down", "up"].map(|id| Case::<&str>::new(id, id));
+    let eval = Eval::new(cases, subject).check("down", |run| *run.output == "down");
+    let report = block_on(eval.trials(2).run()).unwrap();
+    let down = &report.scorers()[0];
+    assert_eq!((down.all_pass(1), down.all_pass(2)), (Some(0.5), Some(0.0)));
+}
+
+#[test]
+fn the_summary_says_how_reliable_flaky_cases_make_it() {
+    let report = passing([("always", 2), ("half", 1)], 2);
+    let reliability = "
+  flaky: half
+  over 2 trials: all pass 50.0%, at least one passes 100.0%";
+    assert!(report.to_string().ends_with(reliability), "{report}");
+    assert!(format!("{report:#}").ends_with(reliability), "{report:#}");
+    assert!(!passing([("never", 0)], 2).to_string().contains("trials:"));
+}

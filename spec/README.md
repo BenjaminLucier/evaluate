@@ -11,5 +11,6 @@ Evaluation harness for LLM applications and agents.
 - [Reports](reports.md): the mean, its interval, results by tag, metrics and the failing cases
 - [Resuming](resuming.md): continue an interrupted eval, or retry its errors
 - [Scoring again](rescoring.md): other scorers on the outputs of an earlier report
+- [Agreement](agreement.md): test a judge against your own labels
 - [Comparing with a baseline](compare.md): what got better or worse, and what could be chance
 - [Datasets and saved reports](json.md): cases from JSONL, and reports to and from JSON
