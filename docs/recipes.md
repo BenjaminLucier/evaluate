@@ -1,0 +1,153 @@
+Things people need around an eval that don't need an API of their own. The examples use tokio, but
+any runtime works.
+
+# Timeouts and retries
+
+They go in the subject, where you know what is worth retrying. A run that still fails counts as an
+error, not as a wrong answer.
+
+```rust
+use std::time::Duration;
+
+use evaluate::Error;
+
+async fn ask_model(question: &str) -> Result<String, std::io::Error> {
+    // Call your model here.
+    Ok(format!("You asked: {question}"))
+}
+
+async fn subject(question: &String) -> Result<String, Error> {
+    let mut attempt = 1;
+    loop {
+        let reply = tokio::time::timeout(Duration::from_secs(30), ask_model(question)).await;
+        match reply {
+            Ok(Ok(reply)) => return Ok(reply),
+            _ if attempt < 3 => tokio::time::sleep(Duration::from_secs(attempt)).await,
+            Ok(Err(error)) => return Err(Error::subject(error)),
+            Err(timeout) => return Err(Error::subject(timeout)),
+        }
+        attempt += 1;
+    }
+}
+```
+
+The run's duration covers all the attempts.
+
+# Panics
+
+A panic in a subject ends the whole eval, and its results are lost. If yours can panic, run it in a
+task of its own, which turns the panic into an error.
+
+```rust
+use evaluate::Error;
+
+async fn answer(question: String) -> String {
+    question.parse::<u32>().expect("a number").to_string()
+}
+
+async fn subject(question: &String) -> Result<String, Error> {
+    tokio::spawn(answer(question.clone())).await.map_err(Error::subject)
+}
+```
+
+# Different checks for different cases
+
+Make the expected value a list of checks. With the `json` feature and serde's `Deserialize`, the
+list can come from the dataset.
+
+```rust
+use evaluate::{Case, Eval, Score};
+
+#[derive(Debug)]
+enum Check {
+    Contains(String),
+    MaxLen(usize),
+}
+
+impl Check {
+    fn passes(&self, output: &str) -> bool {
+        match self {
+            Check::Contains(text) => output.contains(text),
+            Check::MaxLen(len) => output.len() <= *len,
+        }
+    }
+}
+
+let cases = [
+    Case::new("france", "What is the capital of France?")
+        .with_expected(vec![Check::Contains("Paris".into()), Check::MaxLen(100)]),
+    Case::new("haiku", "Write a haiku.").with_expected(vec![Check::MaxLen(80)]),
+];
+let subject = async |_: &&str| Ok("It is Paris.");
+
+let eval = Eval::new(cases, subject).check("checks", |run| {
+    let Some(checks) = &run.case.expected else {
+        return Score::fail("the case has no checks");
+    };
+    match checks.iter().find(|check| !check.passes(run.output)) {
+        Some(check) => Score::fail(format!("failed {check:?}")),
+        None => Score::pass(),
+    }
+});
+```
+
+A `Rubric` in the same eval would show the judge that list as the reference answer. Turn that off
+with `Rubric::without_expected`.
+
+# Is the judge any good?
+
+Label some answers yourself, then evaluate the judge: the subject is the rubric, and the expected
+value is your verdict.
+
+```rust
+use evaluate::{Case, Context, Error, Eval, ExactMatch, Judge, Report, Rubric, Scorer};
+
+struct Labelled {
+    question: &'static str,
+    answer: &'static str,
+}
+
+async fn judge_the_judge(judge: impl Judge) -> Result<Report<bool>, Error> {
+    let rubric = Rubric::new("polite", "The answer is polite.", judge);
+    let cases = [
+        Case::new("thanks", Labelled { question: "Any news?", answer: "Not yet, sorry!" })
+            .with_expected(true),
+        Case::new("rude", Labelled { question: "Any news?", answer: "Stop asking." })
+            .with_expected(false),
+    ];
+    let subject = async |labelled: &Labelled| {
+        let case = Case::<&str>::new("labelled", labelled.question);
+        let score = rubric.score(Context::new(&case, &labelled.answer)).await?;
+        Ok(score.passed())
+    };
+    Eval::new(cases, subject).scorer(ExactMatch).trials(3).run().await
+}
+```
+
+# Failing CI when scores drop
+
+Save a good report, commit it, and compare with it. Look at the errors and the cases that weren't
+compared too, or an outage passes.
+
+```rust
+# #[cfg(feature = "json")]
+fn gate(report: &evaluate::Report<String>) -> Result<(), Box<dyn std::error::Error>> {
+    use evaluate::{Report, Verdict};
+
+    let baseline = Report::<String>::read_json(std::fs::File::open("baseline.json")?)?;
+    let comparison = report.compare(&baseline);
+    println!("{report:#}\n\n{comparison}");
+
+    let errors = report.scorers().iter().any(|scorer| !scorer.errors().is_empty());
+    let worse = comparison.scorers().iter().any(|scorer| {
+        scorer.verdict() == Some(Verdict::Worse) || !scorer.uncompared_cases().is_empty()
+    });
+    if errors || worse {
+        return Err("the eval got worse or is incomplete".into());
+    }
+    Ok(())
+}
+```
+
+Small evals miss real drops. In a simulation of a pass rate that fell by 10 points, 20 cases with
+one trial noticed 4% of the time, and 50 cases with 10 trials 92%.

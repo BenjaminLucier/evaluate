@@ -4,12 +4,14 @@ use std::task::Poll;
 
 /// Runs `futures` on the current task, at most `limit` at a time, and returns their outputs in the
 /// order of `futures`. They start in that order too. `limit` must be at least 1.
+/// `finished` sees each output as soon as it is there.
 ///
 /// A slow future only takes up its own place: the ones after it keep starting. Every wake polls
 /// everything that is running, which is cheap next to what these futures wait for.
 pub(crate) async fn run_all<F: Future>(
     futures: impl Iterator<Item = F>,
     limit: usize,
+    mut finished: impl FnMut(&F::Output),
 ) -> Vec<F::Output> {
     let mut waiting = futures.fuse();
     let mut running: Vec<(usize, Pin<Box<F>>)> = Vec::new();
@@ -36,6 +38,7 @@ pub(crate) async fn run_all<F: Future>(
             let (index, future) = &mut running[next];
             match future.as_mut().poll(context) {
                 Poll::Ready(output) => {
+                    finished(&output);
                     outputs[*index] = Some(output);
                     running.swap_remove(next);
                 }

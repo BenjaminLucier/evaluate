@@ -3,6 +3,7 @@
 mod common;
 
 use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
 use common::{block_on, wait};
 use evaluate::{Case, Context, Error, Eval, Run, Score, Scorer};
@@ -125,4 +126,56 @@ fn a_case_whose_trials_overlap_with_another_case_is_listed_once() {
     assert_eq!(report.scorers()[0].failing_cases(), ["a", "b"]);
     let trials: Vec<_> = report.runs().iter().map(Run::trial).collect();
     assert_eq!(trials, [1, 2, 3, 1, 2, 3]);
+}
+
+#[test]
+fn run_with_sees_each_scored_run_as_it_finishes() {
+    let subject = async |waits: &usize| {
+        wait(*waits).await;
+        Ok(())
+    };
+    let cases = [("slow", 50), ("b", 1), ("c", 1)].map(|(id, waits)| Case::<usize>::new(id, waits));
+    let mut seen = Vec::new();
+    let eval = Eval::new(cases, subject)
+        .check("ok", |_| true)
+        .concurrency(2);
+    let report = block_on(eval.run_with(|run| {
+        assert!(run.outcomes()[0].score().unwrap().passed());
+        seen.push(run.case_id().to_owned());
+    }))
+    .unwrap();
+    assert_eq!(seen, ["b", "c", "slow"]);
+    assert_eq!(report.runs().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_tokio_the_waiting_overlaps() {
+    let start = tokio::time::Instant::now();
+    let cases = (0..10).map(|i| Case::<()>::new(i.to_string(), ()));
+    let subject = async |(): &()| {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Ok(())
+    };
+    let eval = Eval::new(cases, subject)
+        .check("ok", |_| true)
+        .concurrency(5);
+    eval.run().await.unwrap();
+    assert_eq!(start.elapsed().as_secs(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_eval_runs_in_a_spawned_tokio_task() {
+    let cases = (0..20).map(|i| Case::<u32>::new(i.to_string(), i));
+    let subject = async |input: &u32| {
+        let input = *input;
+        // Finishes on another thread and wakes the eval from there.
+        let doubled = tokio::spawn(async move { input * 2 });
+        doubled.await.map_err(Error::subject)
+    };
+    let eval = Eval::new(cases, subject)
+        .check("doubled", |run| *run.output == run.case.input * 2)
+        .concurrency(4);
+    let report = tokio::spawn(eval.run()).await.unwrap().unwrap();
+    assert_eq!(report.scorers()[0].n(), 20);
+    assert_eq!(report.scorers()[0].pass_rate(), Some(1.0));
 }

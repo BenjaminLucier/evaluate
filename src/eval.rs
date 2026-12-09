@@ -129,6 +129,41 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     where
         K: Scorers<I, S::Output, E>,
     {
+        self.run_with(|_| {}).await
+    }
+
+    /// Like [`run`](Self::run), and calls `finished` with each run as soon as it has been scored.
+    /// Use it to show progress, or to log results in case the eval doesn't get to the end.
+    ///
+    /// With [`concurrency`](Self::concurrency), runs can finish in another order than the report's.
+    ///
+    /// ```
+    /// # use evaluate::{Case, Error, Eval};
+    /// # async fn example() -> Result<(), Error> {
+    /// # let cases = [Case::<&str>::new("poem", "Write a poem about the sea.")];
+    /// # let subject = async |_: &&str| Ok("Waves, waves, waves.");
+    /// let mut done = 0;
+    /// let report = Eval::new(cases, subject)
+    ///     .check("short", |run| run.output.len() < 500)
+    ///     .run_with(|run| {
+    ///         done += 1;
+    ///         eprintln!("{done} done: {} took {:?}", run.case_id(), run.duration());
+    ///     })
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`run`](Self::run).
+    pub async fn run_with(
+        self,
+        finished: impl FnMut(&Run<S::Output>),
+    ) -> Result<Report<S::Output>, Error>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
         let mut ids = HashSet::new();
         if let Some(case) = self.cases.iter().find(|case| !ids.insert(&case.id)) {
             return Err(Error::DuplicateCaseId(case.id.clone()));
@@ -143,7 +178,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             .iter()
             .flat_map(|case| (1..=self.trials).map(move |trial| (case, trial)))
             .map(|(case, trial)| self.run_once(case, trial));
-        for run in run_all(runs, self.concurrency).await {
+        for run in run_all(runs, self.concurrency, finished).await {
             report.record(run);
         }
         Ok(report)

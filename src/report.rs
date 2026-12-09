@@ -6,7 +6,8 @@ use crate::{Error, Score};
 
 /// The results of an [`Eval`](crate::Eval): every [`Run`], and one [`ScorerReport`] per scorer.
 ///
-/// `O` is the subject's output. The [`Display`](fmt::Display) output is a summary to print.
+/// `O` is the subject's output. Print it with `{}` for a summary, or with `{:#}` to list
+/// every failed run with its reason and every error.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report<O> {
     metadata: BTreeMap<String, String>,
@@ -64,7 +65,7 @@ impl<O> fmt::Display for Report<O> {
             if i > 0 {
                 f.write_str("\n")?;
             }
-            write!(f, "{scorer}")?;
+            scorer.fmt(f)?;
         }
         Ok(())
     }
@@ -264,6 +265,24 @@ impl ScorerReport {
     }
 }
 
+impl ScorerReport {
+    fn fmt_details(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.failures.is_empty() {
+            f.write_str("\n  failing:")?;
+            for failure in &self.failures {
+                fmt_run(f, &failure.case_id, failure.trial, failure.reason())?;
+            }
+        }
+        if !self.errors.is_empty() {
+            f.write_str("\n  errors:")?;
+            for run in &self.errors {
+                fmt_run(f, &run.case_id, run.trial, Some(&run.error))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for ScorerReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.name)?;
@@ -286,6 +305,9 @@ impl fmt::Display for ScorerReport {
         if self.skipped > 0 {
             write!(f, ", {} skipped", self.skipped)?;
         }
+        if f.alternate() {
+            return self.fmt_details(f);
+        }
         if !self.failures.is_empty() {
             write!(f, "\n  failing: {}", self.failing_cases().join(", "))?;
         }
@@ -293,6 +315,20 @@ impl fmt::Display for ScorerReport {
             write!(f, "\n  errors: {}", self.errored_cases().join(", "))?;
         }
         Ok(())
+    }
+}
+
+/// One line for a run, with why it is listed. A reason's other lines are indented under it.
+fn fmt_run(
+    f: &mut fmt::Formatter<'_>,
+    case_id: &str,
+    trial: usize,
+    reason: Option<&str>,
+) -> fmt::Result {
+    write!(f, "\n    {case_id}, trial {trial}")?;
+    match reason {
+        Some(reason) => write!(f, ": {}", reason.replace('\n', "\n      ")),
+        None => Ok(()),
     }
 }
 
