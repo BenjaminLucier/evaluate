@@ -34,7 +34,8 @@ pub trait Scorer<I, O, E> {
     /// Whether the scorer has anything to say about `case`. If not, the case's runs are skipped:
     /// they are counted on their own and left out of this scorer's numbers.
     ///
-    /// Every case applies by default. [`when`] sets this for a scorer that already exists.
+    /// Every case applies by default. [`when`](crate::when) sets this for a scorer that already
+    /// exists.
     fn applies_to(&self, _case: &Case<I, E>) -> bool {
         true
     }
@@ -97,51 +98,5 @@ where
                 expected.as_ref()
             )),
         }))
-    }
-}
-
-/// Limits `scorer` to the cases that `applies` is true for. The rest are skipped.
-///
-/// ```
-/// use evaluate::{Case, Contains, Eval, when};
-///
-/// let cases = [
-///     Case::new("france", "What is the capital of France?").with_expected("Paris"),
-///     Case::new("poem", "Write a poem about the sea.").with_tag("creative"),
-/// ];
-/// let subject = async |_: &&str| Ok("Paris");
-///
-/// let eval = Eval::new(cases, subject)
-///     .scorer(when(|case| !case.tags.iter().any(|tag| tag == "creative"), Contains));
-/// ```
-pub fn when<I, E, F, T>(applies: F, scorer: T) -> When<F, T>
-where
-    F: Fn(&Case<I, E>) -> bool,
-{
-    When { applies, scorer }
-}
-
-/// A scorer limited to some cases, made by [`when`]. It keeps the scorer's name.
-#[derive(Debug, Clone, Copy)]
-pub struct When<F, T> {
-    applies: F,
-    scorer: T,
-}
-
-impl<I, O, E, F, T> Scorer<I, O, E> for When<F, T>
-where
-    F: Fn(&Case<I, E>) -> bool,
-    T: Scorer<I, O, E>,
-{
-    fn name(&self) -> &str {
-        self.scorer.name()
-    }
-
-    fn applies_to(&self, case: &Case<I, E>) -> bool {
-        (self.applies)(case) && self.scorer.applies_to(case)
-    }
-
-    async fn score(&self, context: Context<'_, I, O, E>) -> Result<Score, Error> {
-        self.scorer.score(context).await
     }
 }

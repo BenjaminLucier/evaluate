@@ -75,3 +75,14 @@ impl Score {
         self.reason.as_deref()
     }
 }
+
+/// `true` is a pass, worth 1. `false` is a fail, worth 0, without a reason.
+impl From<bool> for Score {
+    fn from(passed: bool) -> Self {
+        Self {
+            value: if passed { 1.0 } else { 0.0 },
+            passed,
+            reason: None,
+        }
+    }
+}
