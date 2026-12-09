@@ -44,6 +44,15 @@ impl<O> Report<O> {
         &self.metadata
     }
 
+    /// Notes something more about the eval, or replaces what was noted under `key`.
+    pub fn set_metadata(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        self.metadata.insert(key.into(), value.into());
+    }
+
+    pub(crate) fn into_parts(self) -> (BTreeMap<String, String>, Vec<Run<O>>) {
+        (self.metadata, self.runs)
+    }
+
     /// Each scorer's results, in the order the scorers were added.
     pub fn scorers(&self) -> &[ScorerReport] {
         &self.scorers

@@ -149,5 +149,8 @@ fn gate(report: &evaluate::Report<String>) -> Result<(), Box<dyn std::error::Err
 }
 ```
 
+After changing a rubric, score the baseline again with `Eval::rescore` before comparing. Otherwise
+part of the difference is the rubric's.
+
 Small evals miss real drops. In a simulation of a pass rate that fell by 10 points, 20 cases with
 one trial noticed 4% of the time, and 50 cases with 10 trials 92%.

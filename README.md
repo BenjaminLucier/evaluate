@@ -26,6 +26,8 @@ reports the mean, the pass rate and the cases that failed.
   as timeouts, are counted apart from wrong answers.
 - **Metadata**, such as the model and the prompt version, kept in the report.
 - **Comparisons** with an earlier report, which tell a real change from the usual variation.
+- **Rescoring:** change a rubric and score the outputs you already have, without calling your model
+  again.
 - **JSON**, with the `json` feature: read cases from JSONL, and save reports and load them again.
 
 The crate opens no files or connections, brings no async runtime and has one dependency,

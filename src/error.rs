@@ -30,6 +30,11 @@ pub enum Error {
     #[error("more than one scorer has the name {0:?}")]
     DuplicateScorerName(String),
 
+    /// [`Eval::rescore`](crate::Eval::rescore) got a report that doesn't go with its cases: only
+    /// one of them has a case with this id.
+    #[error("the case {0:?} is not in both the eval and the report")]
+    CaseMismatch(String),
+
     /// JSON couldn't be read or written. The cause is the error's
     /// [`source`](std::error::Error::source). Only the `json` feature's methods return this.
     #[error("the JSON could not be read or written")]
