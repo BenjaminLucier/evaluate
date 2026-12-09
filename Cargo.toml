@@ -20,6 +20,7 @@ exclude = [
     "/justfile",
     "/release-plz.toml",
     "/spec",
+    "/trials",
 ]
 
 [package.metadata.docs.rs]
