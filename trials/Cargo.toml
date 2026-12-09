@@ -1,0 +1,13 @@
+[package]
+name = "judge-trials"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Tries evaluate's judge prompts on real models against hand-labelled cases."
+
+[dependencies]
+evaluate = { path = "..", features = ["json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
