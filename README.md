@@ -117,6 +117,9 @@ async fn support_replies() -> Result<Report<&'static str>, Error> {
 
 To find out whether the judge is any good, `Report::agreement` compares it with your own labels.
 
+`Pairwise` asks the judge which of two answers is better instead, such as the new version's and the
+current one's. It asks in both orders, since judges tend to prefer whichever answer comes first.
+
 ## Did it get better?
 
 Compare with an earlier report, for example after changing the prompt:
@@ -139,14 +142,19 @@ polite: mean 1.000 -> 0.900, worse (p = 0.0001, cases: 40, runs: 120 -> 120)
 
 The [recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete check for CI.
 
+Small evals miss real changes. `cases_to_detect` says how many cases it takes to notice a change of
+a given size, and `cases_for_margin` how many for a mean that precise. After a first run, the
+scorer's results work it out from the real scores.
+
 ## What's included
 
 | | |
 |---|---|
-| **Scoring** | `ExactMatch`, `Contains`, `Rubric`, closures with `check`, or your own `Scorer` |
+| **Scoring** | `ExactMatch`, `Contains`, `Rubric`, `Pairwise`, `check` or your own `Scorer` |
 | **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
 | **Running** | Trials, a concurrency limit and a callback for progress |
 | **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |
+| **Planning** | How many cases for a margin of error, or to notice a change |
 | **Reliability** | Flaky cases, and how often all (pass^k) or any (pass@k) of k trials pass |
 | **Saving money** | `resume` an interrupted eval, or `rescore` saved outputs with a new rubric |
 | **Files**, with the `json` feature | Cases from JSONL, a log of runs, and saved reports |

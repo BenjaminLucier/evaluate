@@ -139,6 +139,43 @@ polite against human: agreed on 47/50 (94.0%), kappa 0.805
 Don't go by the first percentage alone. When most answers are good, a judge that passes everything
 agrees with you most of the time and catches nothing. Include enough bad answers to tell.
 
+# Which version is better?
+
+Run the current version first and make its answers the expected values. Then run the new version
+with a `Pairwise` scorer, which asks the judge in both orders which answer is better.
+
+```rust
+use evaluate::{Case, Error, Eval, Judge, Pairwise, Report};
+
+async fn current(question: &String) -> Result<String, Error> {
+    // Call the version in use here.
+    Ok(format!("You asked: {question}"))
+}
+
+async fn candidate(question: &String) -> Result<String, Error> {
+    // Call the new version here.
+    Ok(format!("Thanks for asking: {question}"))
+}
+
+async fn side_by_side(
+    questions: Vec<Case<String, String>>,
+    judge: impl Judge,
+) -> Result<Report<String>, Error> {
+    let before = Eval::new(questions.clone(), current).run().await?;
+
+    // A case whose answer failed has nothing to compare with, so it is skipped.
+    let cases = questions.into_iter().zip(before.runs()).map(|(mut case, run)| {
+        case.expected = run.output().ok().cloned();
+        case
+    });
+    let pairwise = Pairwise::new("helpful", "The answer helps the customer.", judge);
+    Eval::new(cases, candidate).scorer(pairwise).run().await
+}
+```
+
+The mean is the new version's win rate, with a tie as half a win. Above 0.5 it is ahead. Whether
+that is more than chance shows in its interval: if the whole of it is above 0.5, it is.
+
 # Failing CI when scores drop
 
 Save a good report, commit it, and compare with it. Look at the errors and the cases that weren't
@@ -168,4 +205,6 @@ After changing a rubric, score the baseline again with `Eval::rescore` before co
 part of the difference is the rubric's.
 
 Small evals miss real drops. In a simulation of a pass rate that fell by 10 points, 20 cases with
-one trial noticed 4% of the time, and 50 cases with 10 trials 92%.
+one trial noticed 4% of the time, and 50 cases with 10 trials 92%. To find out how many cases you
+need, ask `ScorerComparison::cases_to_detect` after a first comparison, or `cases_to_detect` before
+one.

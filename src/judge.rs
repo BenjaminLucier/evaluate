@@ -145,9 +145,7 @@ where
 
 /// Reads a reply whose last line is the verdict and whose other lines are the reason.
 fn verdict(reply: &str) -> Result<Score, Error> {
-    let reply = reply.trim();
-    let (reason, last) = reply.rsplit_once('\n').unwrap_or(("", reply));
-    let reason = reason.trim();
+    let (reason, last) = split_reply(reply);
 
     // Models like to write **PASS** or "Fail."
     let word = last.trim_matches(|c: char| !c.is_alphanumeric());
@@ -169,4 +167,11 @@ fn verdict(reply: &str) -> Result<Score, Error> {
             "the judge's last line is not PASS or FAIL: {last:?}"
         )))
     }
+}
+
+/// Splits a reply into its reason and its last line, which should be the verdict.
+pub(crate) fn split_reply(reply: &str) -> (&str, &str) {
+    let reply = reply.trim();
+    let (reason, last) = reply.rsplit_once('\n').unwrap_or(("", reply));
+    (reason.trim(), last)
 }
