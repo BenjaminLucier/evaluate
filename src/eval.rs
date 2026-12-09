@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, HashSet};
-use std::time::Instant;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use crate::concurrent::run_all;
 use crate::scorers::Scorers;
@@ -164,15 +164,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     where
         K: Scorers<I, S::Output, E>,
     {
-        let mut ids = HashSet::new();
-        if let Some(case) = self.cases.iter().find(|case| !ids.insert(&case.id)) {
-            return Err(Error::DuplicateCaseId(case.id.clone()));
-        }
-
-        let mut names = Vec::new();
-        self.scorers.names(&mut names);
-        let mut report = Report::new(names, self.metadata.clone())?;
-
+        let mut report = self.empty_report(self.metadata.clone())?;
         let runs = self
             .cases
             .iter()
@@ -184,29 +176,112 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         Ok(report)
     }
 
+    /// Scores the outputs in `report` again with this eval's scorers, without calling the subject.
+    ///
+    /// Use it after changing a rubric or adding a scorer, or when the judge was down. Every scorer
+    /// runs again, on at most [`concurrency`](Self::concurrency) runs at once, and the old scores
+    /// are dropped. Runs whose subject failed stay errors.
+    ///
+    /// The runs keep their trials and durations, and the report keeps its metadata, since that says
+    /// what made the outputs. This eval's own trials and metadata aren't used. To note what changed
+    /// in the scoring, call [`Report::set_metadata`] on the result.
+    ///
+    /// ```
+    /// # use evaluate::{Case, Error, Eval, Report};
+    /// # async fn example(saved: Report<String>) -> Result<(), Error> {
+    /// # let cases = [Case::<&str>::new("poem", "Write a poem about the sea.")];
+    /// # let subject = async |_: &&str| Ok(String::from("Waves, waves, waves."));
+    /// // `saved` is from an earlier run, for example from `Report::read_json`.
+    /// let mut report = Eval::new(cases, subject)
+    ///     .check("short", |run| run.output.len() < 200)
+    ///     .rescore(saved)
+    ///     .await?;
+    /// report.set_metadata("scoring", "v2");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CaseMismatch`] if the eval and the report don't have the same case ids, and the
+    /// errors of [`run`](Self::run). Nothing is scored. A case whose input changed under the same
+    /// id isn't noticed.
+    pub async fn rescore(self, report: Report<S::Output>) -> Result<Report<S::Output>, Error>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
+        let (metadata, runs) = report.into_parts();
+        let mut report = self.empty_report(metadata)?;
+
+        let cases: HashMap<_, _> = self.cases.iter().map(|case| (&*case.id, case)).collect();
+        let mut missing: HashSet<_> = cases.keys().copied().collect();
+        let mut pairs = Vec::with_capacity(runs.len());
+        for run in runs {
+            let Some(&case) = cases.get(&*run.case_id) else {
+                return Err(Error::CaseMismatch(run.case_id));
+            };
+            missing.remove(&*case.id);
+            pairs.push((case, run));
+        }
+        if let Some(case) = self.cases.iter().find(|case| missing.contains(&*case.id)) {
+            return Err(Error::CaseMismatch(case.id.clone()));
+        }
+
+        let runs = pairs
+            .into_iter()
+            .map(|(case, run)| self.score(case, run.trial, run.duration, run.output));
+        for run in run_all(runs, self.concurrency, |_| {}).await {
+            report.record(run);
+        }
+        Ok(report)
+    }
+
+    /// Checks the case ids and the scorers' names, and returns a report without runs.
+    fn empty_report(&self, metadata: BTreeMap<String, String>) -> Result<Report<S::Output>, Error>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
+        let mut ids = HashSet::new();
+        if let Some(case) = self.cases.iter().find(|case| !ids.insert(&case.id)) {
+            return Err(Error::DuplicateCaseId(case.id.clone()));
+        }
+        let mut names = Vec::new();
+        self.scorers.names(&mut names);
+        Report::new(names, metadata)
+    }
+
     async fn run_once(&self, case: &Case<I, E>, trial: usize) -> Run<S::Output>
     where
         K: Scorers<I, S::Output, E>,
     {
         let start = Instant::now();
-        let result = self.subject.run(&case.input).await;
+        let output = self.subject.run(&case.input).await;
         let duration = start.elapsed();
+        let output = output.map_err(|error| error.describe());
+        self.score(case, trial, duration, output).await
+    }
 
+    /// Has every scorer judge what the subject returned.
+    async fn score(
+        &self,
+        case: &Case<I, E>,
+        trial: usize,
+        duration: Duration,
+        output: Result<S::Output, String>,
+    ) -> Run<S::Output>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
         let mut outcomes = Vec::new();
-        let output = match result {
+        match &output {
             Ok(output) => {
-                let mut context = Context::new(case, &output);
+                let mut context = Context::new(case, output);
                 context.duration = duration;
                 context.trial = trial;
                 self.scorers.score(context, &mut outcomes).await;
-                Ok(output)
             }
-            Err(error) => {
-                let error = error.describe();
-                self.scorers.fail(case, &error, &mut outcomes);
-                Err(error)
-            }
-        };
+            Err(error) => self.scorers.fail(case, error, &mut outcomes),
+        }
         Run {
             case_id: case.id.clone(),
             trial,
