@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/BenjaminLucier/evaluate/compare/v0.0.12...v0.0.13) - 2026-12-09
+
+### Added
+
+- judge two answers side by side and work out how many cases an eval needs ([#25](https://github.com/BenjaminLucier/evaluate/pull/25))
+
 ## [0.0.12](https://github.com/BenjaminLucier/evaluate/compare/v0.0.11...v0.0.12) - 2026-12-09
 
 ### Added
