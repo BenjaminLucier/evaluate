@@ -1,9 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::concurrent::run_all;
-use crate::scorers::Scorers;
-use crate::{Case, Check, Context, Error, Report, Run, Score, Scorer, Subject};
+use crate::scorers::{Names, Scorers};
+use crate::{Case, Check, Context, Error, Measured, Report, Run, Score, Scorer, Subject};
+
+/// Runs by case id and trial.
+type Earlier<O> = HashMap<String, HashMap<usize, Run<O>>>;
 
 /// An evaluation: the cases, the subject to run on them, and the scorers that judge its outputs.
 ///
@@ -39,10 +43,14 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     where
         T: Scorer<I, S::Output, E>,
     {
+        self.map_scorers(|scorers| (scorers, scorer))
+    }
+
+    fn map_scorers<T>(self, map: impl FnOnce(K) -> T) -> Eval<I, E, S, T> {
         Eval {
             cases: self.cases,
             subject: self.subject,
-            scorers: (self.scorers, scorer),
+            scorers: map(self.scorers),
             trials: self.trials,
             concurrency: self.concurrency,
             metadata: self.metadata,
@@ -78,6 +86,41 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         self.scorer(Check {
             name: name.into(),
             check,
+        })
+    }
+
+    /// Adds a number to keep for each run, such as its cost or how many tokens it used. The report
+    /// has the total, the mean, the lowest and the highest.
+    ///
+    /// Nothing passes or fails on a metric; use a [`check`](Self::check) for a limit. The closure
+    /// returns an `f64`, or an `Option<f64>` if some runs have no value. NaN and infinity count as
+    /// no value, and so does a run whose subject failed.
+    ///
+    /// ```
+    /// use evaluate::{Case, Eval};
+    ///
+    /// struct Reply {
+    ///     text: String,
+    ///     tokens: u32,
+    /// }
+    ///
+    /// let cases = [Case::<&str>::new("poem", "Write a poem about the sea.")];
+    /// let subject = async |_: &&str| Ok(Reply { text: "Waves.".into(), tokens: 12 });
+    ///
+    /// let eval = Eval::new(cases, subject)
+    ///     .check("short", |run| run.output.text.len() < 500)
+    ///     .metric("tokens", |run| f64::from(run.output.tokens))
+    ///     .metric("seconds", |run| run.duration.as_secs_f64());
+    /// ```
+    pub fn metric<F, R>(self, name: impl Into<String>, metric: F) -> Eval<I, E, S, Measured<K, F>>
+    where
+        F: Fn(Context<'_, I, S::Output, E>) -> R,
+        R: Into<Option<f64>>,
+    {
+        self.map_scorers(|scorers| Measured {
+            scorers,
+            name: name.into(),
+            metric,
         })
     }
 
@@ -123,8 +166,8 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     ///
     /// # Errors
     ///
-    /// [`Error::DuplicateCaseId`] if two cases share an id, and [`Error::DuplicateScorerName`] if
-    /// two scorers share a name. Nothing is run.
+    /// [`Error::DuplicateCaseId`], [`Error::DuplicateScorerName`] or [`Error::DuplicateMetricName`]
+    /// if two cases share an id, or two scorers or two metrics a name. Nothing is run.
     pub async fn run(self) -> Result<Report<S::Output>, Error>
     where
         K: Scorers<I, S::Output, E>,
@@ -164,13 +207,85 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     where
         K: Scorers<I, S::Output, E>,
     {
+        self.run_from(HashMap::new(), finished).await
+    }
+
+    /// Like [`run_with`](Self::run_with), but only does what `earlier` runs haven't done yet. Use
+    /// it to continue an eval that was interrupted, retry the runs that ended in errors, or add
+    /// cases, trials or scorers.
+    ///
+    /// A run that has an output isn't run again, and a scorer that has scored it doesn't score it
+    /// again. Scorers are matched by name. `finished` sees only the runs where something was done.
+    ///
+    /// The earlier runs come from a log, as below, or from [`Report::into_runs`]. If there are
+    /// several of the same trial, the last one counts. Those of other cases or trials are left out.
+    ///
+    /// Nothing notices if the subject, an input or a rubric has changed since. Start over after
+    /// changing the subject or an input, and use [`rescore`](Self::rescore) after changing a
+    /// scorer.
+    ///
+    #[cfg_attr(feature = "json", doc = "```")]
+    #[cfg_attr(not(feature = "json"), doc = "```ignore")]
+    /// # use evaluate::{Case, Eval, Run};
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let cases = [Case::<&str>::new("poem", "Write a poem about the sea.")];
+    /// # let subject = async |_: &&str| Ok(String::from("Waves, waves, waves."));
+    /// // Starts the eval, or continues it if the log already has runs.
+    /// let log = std::fs::File::options().read(true).append(true).create(true).open("eval.jsonl")?;
+    /// let earlier = Run::read_jsonl(&log)?;
+    ///
+    /// let report = Eval::new(cases, subject)
+    ///     .check("short", |run| run.output.len() < 500)
+    ///     .resume(earlier, |run| run.write_jsonl(&log).expect("the log can be written"))
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The same as [`run`](Self::run).
+    pub async fn resume(
+        self,
+        earlier: impl IntoIterator<Item = Run<S::Output>>,
+        finished: impl FnMut(&Run<S::Output>),
+    ) -> Result<Report<S::Output>, Error>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
+        let mut by_case = Earlier::new();
+        for run in earlier {
+            let trials = by_case.entry(run.case_id.clone()).or_default();
+            trials.insert(run.trial, run);
+        }
+        self.run_from(by_case, finished).await
+    }
+
+    async fn run_from(
+        self,
+        mut earlier: Earlier<S::Output>,
+        mut finished: impl FnMut(&Run<S::Output>),
+    ) -> Result<Report<S::Output>, Error>
+    where
+        K: Scorers<I, S::Output, E>,
+    {
         let mut report = self.empty_report(self.metadata.clone())?;
+        let names = Arc::clone(report.names());
         let runs = self
             .cases
             .iter()
             .flat_map(|case| (1..=self.trials).map(move |trial| (case, trial)))
-            .map(|(case, trial)| self.run_once(case, trial));
-        for run in run_all(runs, self.concurrency, finished).await {
+            .map(|(case, trial)| {
+                let trials = earlier.get_mut(&case.id);
+                let run = trials.and_then(|trials| trials.remove(&trial));
+                self.run_once(&names, case, trial, run)
+            });
+        let finished = |(run, is_new): &(Run<S::Output>, bool)| {
+            if *is_new {
+                finished(run);
+            }
+        };
+        for (run, _) in run_all(runs, self.concurrency, finished).await {
             report.record(run);
         }
         Ok(report)
@@ -212,6 +327,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     {
         let (metadata, runs) = report.into_parts();
         let mut report = self.empty_report(metadata)?;
+        let names = Arc::clone(report.names());
 
         let cases: HashMap<_, _> = self.cases.iter().map(|case| (&*case.id, case)).collect();
         let mut missing: HashSet<_> = cases.keys().copied().collect();
@@ -229,14 +345,15 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
 
         let runs = pairs
             .into_iter()
-            .map(|(case, run)| self.score(case, run.trial, run.duration, run.output));
+            .map(|(case, run)| self.score(&names, case, run.trial, run.duration, run.output, &[]));
         for run in run_all(runs, self.concurrency, |_| {}).await {
             report.record(run);
         }
         Ok(report)
     }
 
-    /// Checks the case ids and the scorers' names, and returns a report without runs.
+    /// Checks the case ids and the names of the scorers and metrics, and returns a report without
+    /// runs.
     fn empty_report(&self, metadata: BTreeMap<String, String>) -> Result<Report<S::Output>, Error>
     where
         K: Scorers<I, S::Output, E>,
@@ -245,49 +362,90 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         if let Some(case) = self.cases.iter().find(|case| !ids.insert(&case.id)) {
             return Err(Error::DuplicateCaseId(case.id.clone()));
         }
-        let mut names = Vec::new();
+        let mut names = Names::default();
         self.scorers.names(&mut names);
         Report::new(names, metadata)
     }
 
-    async fn run_once(&self, case: &Case<I, E>, trial: usize) -> Run<S::Output>
+    /// Runs the subject and the scorers, except for what `earlier` already has. Also returns
+    /// whether that led to anything new.
+    async fn run_once(
+        &self,
+        names: &Arc<Names>,
+        case: &Case<I, E>,
+        trial: usize,
+        earlier: Option<Run<S::Output>>,
+    ) -> (Run<S::Output>, bool)
     where
         K: Scorers<I, S::Output, E>,
     {
+        if let Some(Run {
+            names: old_names,
+            duration,
+            output: Ok(output),
+            outcomes,
+            metrics,
+            ..
+        }) = earlier
+        {
+            let old_scorers = old_names.scorers.iter().map(String::as_str);
+            let known: Vec<_> = old_scorers
+                .zip(&outcomes)
+                .filter_map(|(name, outcome)| Some((name, outcome.score()?)))
+                .collect();
+            let run = self
+                .score(names, case, trial, duration, Ok(output), &known)
+                .await;
+            let is_new =
+                run.names != old_names || run.outcomes != outcomes || run.metrics != metrics;
+            return (run, is_new);
+        }
+
         let start = Instant::now();
         let output = self.subject.run(&case.input).await;
         let duration = start.elapsed();
         let output = output.map_err(|error| error.describe());
-        self.score(case, trial, duration, output).await
+        let run = self.score(names, case, trial, duration, output, &[]).await;
+        (run, true)
     }
 
-    /// Has every scorer judge what the subject returned.
+    /// Has every scorer judge what the subject returned, except for the scores in `known`.
     async fn score(
         &self,
+        names: &Arc<Names>,
         case: &Case<I, E>,
         trial: usize,
         duration: Duration,
         output: Result<S::Output, String>,
+        known: &[(&str, &Score)],
     ) -> Run<S::Output>
     where
         K: Scorers<I, S::Output, E>,
     {
         let mut outcomes = Vec::new();
+        let mut metrics = Vec::new();
         match &output {
             Ok(output) => {
                 let mut context = Context::new(case, output);
                 context.duration = duration;
                 context.trial = trial;
-                self.scorers.score(context, &mut outcomes).await;
+                self.scorers.score(context, known, &mut outcomes).await;
+                self.scorers.measure(Some(context), &mut metrics);
             }
-            Err(error) => self.scorers.fail(case, error, &mut outcomes),
+            Err(error) => {
+                self.scorers.fail(case, error, &mut outcomes);
+                self.scorers.measure(None, &mut metrics);
+            }
         }
         Run {
+            names: Arc::clone(names),
             case_id: case.id.clone(),
+            tags: case.tags.clone(),
             trial,
             duration,
             output,
             outcomes,
+            metrics,
         }
     }
 }

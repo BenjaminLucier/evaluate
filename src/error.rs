@@ -30,6 +30,10 @@ pub enum Error {
     #[error("more than one scorer has the name {0:?}")]
     DuplicateScorerName(String),
 
+    /// Two metrics of an eval have this name.
+    #[error("more than one metric has the name {0:?}")]
+    DuplicateMetricName(String),
+
     /// [`Eval::rescore`](crate::Eval::rescore) got a report that doesn't go with its cases: only
     /// one of them has a case with this id.
     #[error("the case {0:?} is not in both the eval and the report")]
