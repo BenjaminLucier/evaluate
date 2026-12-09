@@ -33,10 +33,15 @@ async fn subject(question: &String) -> Result<String, Error> {
 
 The run's duration covers all the attempts.
 
+# Long evals
+
+Log each run as it finishes, and a crash or a closed laptop costs you only the runs in progress.
+`Eval::resume` has an example that starts the eval the first time and continues it after that.
+
 # Panics
 
-A panic in a subject ends the whole eval, and its results are lost. If yours can panic, run it in a
-task of its own, which turns the panic into an error.
+A panic in a subject ends the whole eval, and results that weren't logged are lost. If yours can
+panic, run it in a task of its own, which turns the panic into an error.
 
 ```rust
 use evaluate::Error;

@@ -247,7 +247,7 @@ fn a_case_the_scorer_does_not_apply_to_is_skipped_even_when_the_subject_fails() 
     assert_eq!(report.runs()[1].outcomes()[0], Outcome::Skipped);
     assert_eq!(
         contains.to_string(),
-        "contains: mean 1.000, passed 1/1 (100.0%), 2 skipped"
+        "contains: mean 1.000 (95% CI 0.171-1.000), passed 1/1 (100.0%), 2 skipped"
     );
 }
 
@@ -360,11 +360,11 @@ fn nothing_ran_means_no_mean_and_no_pass_rate() {
 fn the_summary_lists_failing_cases_only_when_there_are_some() {
     assert_eq!(
         graded(&[1.0, 0.25, 0.0]).to_string(),
-        "graded: mean 0.417, passed 1/3 (33.3%)\n  failing: case-1, case-2"
+        "graded: mean 0.417 (95% CI 0.115-0.813), passed 1/3 (33.3%)\n  failing: case-1, case-2"
     );
     assert_eq!(
         graded(&[1.0]).to_string(),
-        "graded: mean 1.000, passed 1/1 (100.0%)"
+        "graded: mean 1.000 (95% CI 0.171-1.000), passed 1/1 (100.0%)"
     );
 }
 
@@ -373,7 +373,10 @@ fn the_summary_counts_errors_apart_from_failures() {
     // 7 is out of range, so it is an error.
     assert_eq!(
         graded(&[1.0, 0.0, 7.0]).to_string(),
-        "graded: mean 0.500, passed 1/2 (50.0%), 1 error\n  failing: case-1\n  errors: case-2"
+        "\
+graded: mean 0.500 (95% CI 0.100-0.900), passed 1/2 (50.0%), 1 error
+  failing: case-1
+  errors: case-2"
     );
     assert_eq!(
         graded(&[7.0, 7.0]).to_string(),
@@ -398,13 +401,13 @@ fn the_detailed_summary_lists_each_run_with_its_reason() {
     assert_eq!(
         format!("{report:#}"),
         "\
-right: mean 0.500, passed 1/2 (50.0%), 1 error
+right: mean 0.500 (95% CI 0.100-0.900), passed 1/2 (50.0%), 1 error
   failing:
     wrong, trial 1: It is wrong.
       Very wrong.
   errors:
     down, trial 1: the subject failed: timed out
-never: mean 0.000, passed 0/2 (0.0%), 1 error
+never: mean 0.000 (95% CI 0.000-0.711), passed 0/2 (0.0%), 1 error
   failing:
     fine, trial 1
     wrong, trial 1

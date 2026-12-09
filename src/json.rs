@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{Case, Error, Outcome, Report, Run, Score, ScorerReport};
+use crate::scorers::Names;
+use crate::{Case, Error, Outcome, Report, Run, Score};
 
 /// A line of a dataset.
 #[derive(Deserialize)]
@@ -18,8 +20,8 @@ struct SavedCase<I, E> {
     tags: Vec<String>,
 }
 
-/// The format of saved reports. Goes up when an older `read_json` couldn't read a newer report, or
-/// the other way round.
+/// The format of saved reports and runs. Goes up when an older `read_json` couldn't read a newer
+/// report, or the other way round.
 const VERSION: u32 = 1;
 
 /// Reads just the version, whatever the rest looks like.
@@ -36,16 +38,32 @@ struct SavedReport<S, O> {
     version: u32,
     metadata: BTreeMap<String, String>,
     scorers: Vec<S>,
+    // Reports from before 0.0.11 have no metrics or tags.
+    #[serde(default = "Vec::new")]
+    metrics: Vec<S>,
     runs: Vec<SavedRun<S, O>>,
+}
+
+/// A line of a log: a run with the names that its report would have.
+#[derive(Serialize, Deserialize)]
+struct LoggedRun<S, O> {
+    version: u32,
+    scorers: Vec<S>,
+    metrics: Vec<S>,
+    run: SavedRun<S, O>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct SavedRun<S, O> {
     case_id: S,
+    #[serde(default = "Vec::new")]
+    tags: Vec<S>,
     trial: usize,
     duration: Duration,
     output: SavedOutput<S, O>,
     outcomes: Vec<SavedOutcome<S>>,
+    #[serde(default)]
+    metrics: Vec<Option<f64>>,
 }
 
 /// Written as `{"ok": ..}` or `{"error": ".."}`.
@@ -128,7 +146,8 @@ impl<O: Serialize> Report<O> {
         let saved = SavedReport {
             version: VERSION,
             metadata: self.metadata().clone(),
-            scorers: self.scorers().iter().map(ScorerReport::name).collect(),
+            scorers: texts(&self.names().scorers),
+            metrics: texts(&self.names().metrics),
             runs: self.runs().iter().map(save_run).collect(),
         };
         let mut bytes = serde_json::to_vec_pretty(&saved).map_err(json)?;
@@ -149,31 +168,22 @@ impl<O: DeserializeOwned> Report<O> {
     ///
     /// [`Error::Json`] if `reader` fails or the JSON isn't a report with outputs of type `O`.
     /// [`Error::ScoreOutOfRange`] if a score isn't between 0 and 1.
-    /// [`Error::DuplicateScorerName`] if two scorers share a name.
+    /// [`Error::DuplicateScorerName`] or [`Error::DuplicateMetricName`] if two share a name.
     pub fn read_json(reader: impl Read) -> Result<Self, Error> {
         let bytes = read(reader)?;
-        let SavedVersion { version } = serde_json::from_slice(&bytes).map_err(json)?;
-        if version != Some(VERSION) {
-            let found = version.map_or_else(|| "no version".to_owned(), |v| format!("version {v}"));
-            return Err(json(format!(
-                "the report has {found}, and this release of evaluate reads version {VERSION}"
-            )));
-        }
+        let version = serde_json::from_slice(&bytes).map_err(json)?;
+        check_version("report", &version).map_err(json)?;
 
         let saved: SavedReport<String, O> = serde_json::from_slice(&bytes).map_err(json)?;
-        let scorers = saved.scorers.len();
-        let mut report = Self::new(saved.scorers, saved.metadata)?;
+        let names = Names {
+            scorers: saved.scorers,
+            metrics: saved.metrics,
+        };
+        let mut report = Self::new(names, saved.metadata)?;
+        let names = Arc::clone(report.names());
         let mut finished = HashSet::new();
         for run in saved.runs {
-            let run = load_run(run)?;
-            let count = run.outcomes().len();
-            if count != scorers {
-                return Err(json(format!(
-                    "trial {} of case {:?} has {count} outcomes for {scorers} scorers",
-                    run.trial(),
-                    run.case_id()
-                )));
-            }
+            let run = load_run(run, &names)?;
             if let Some(last) = report.runs().last() {
                 if last.case_id() != run.case_id() {
                     finished.insert(last.case_id().to_owned());
@@ -191,9 +201,86 @@ impl<O: DeserializeOwned> Report<O> {
     }
 }
 
+#[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+impl<O: Serialize> Run<O> {
+    /// Adds the run to a log, for [`read_jsonl`](Self::read_jsonl) and then
+    /// [`Eval::resume`](crate::Eval::resume), which has an example.
+    ///
+    /// Writes a line break and then the run on one line, all in one go, and flushes. The line break
+    /// comes first so that a line cut short by a crash can't spoil the next one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Json`] if `writer` fails or the output can't be written as JSON.
+    pub fn write_jsonl(&self, mut writer: impl Write) -> Result<(), Error> {
+        let logged = LoggedRun {
+            version: VERSION,
+            scorers: texts(&self.names.scorers),
+            metrics: texts(&self.names.metrics),
+            run: save_run(self),
+        };
+        let mut bytes = vec![b'\n'];
+        serde_json::to_writer(&mut bytes, &logged).map_err(json)?;
+        writer.write_all(&bytes).map_err(json)?;
+        writer.flush().map_err(json)
+    }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+impl<O: DeserializeOwned> Run<O> {
+    /// Reads the runs that [`write_jsonl`](Self::write_jsonl) added to a log, in order. An empty
+    /// log has none.
+    ///
+    /// A line that stops halfway is skipped, since that is what a crash leaves behind.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Json`] if `reader` fails or a line isn't a run with an output of type `O`. Its
+    /// cause says which line. [`Error::ScoreOutOfRange`] if a score isn't between 0 and 1.
+    /// [`Error::DuplicateScorerName`] or [`Error::DuplicateMetricName`] if two share a name.
+    pub fn read_jsonl(reader: impl Read) -> Result<Vec<Self>, Error> {
+        let mut runs = Vec::new();
+        for (i, line) in read(reader)?.split(|byte| *byte == b'\n').enumerate() {
+            let on_line = |cause: String| json(format!("line {}: {cause}", i + 1));
+            // This reads the whole line, so it finds out first if the end is missing.
+            let version = match serde_json::from_slice(line) {
+                Ok(version) => version,
+                Err(error) if error.is_eof() => continue,
+                Err(error) => return Err(on_line(error.to_string())),
+            };
+            check_version("run", &version).map_err(on_line)?;
+            let logged: LoggedRun<String, O> =
+                serde_json::from_slice(line).map_err(|error| on_line(error.to_string()))?;
+            let names = Names {
+                scorers: logged.scorers,
+                metrics: logged.metrics,
+            };
+            names.check()?;
+            runs.push(load_run(logged.run, &Arc::new(names))?);
+        }
+        Ok(runs)
+    }
+}
+
+fn check_version(what: &str, saved: &SavedVersion) -> Result<(), String> {
+    let found = match saved.version {
+        Some(VERSION) => return Ok(()),
+        Some(version) => format!("version {version}"),
+        None => "no version".to_owned(),
+    };
+    Err(format!(
+        "the {what} has {found}, and this release of evaluate reads version {VERSION}"
+    ))
+}
+
+fn texts(texts: &[String]) -> Vec<&str> {
+    texts.iter().map(String::as_str).collect()
+}
+
 fn save_run<O>(run: &Run<O>) -> SavedRun<&str, &O> {
     SavedRun {
         case_id: run.case_id(),
+        tags: texts(run.tags()),
         trial: run.trial(),
         duration: run.duration(),
         output: match run.output() {
@@ -201,6 +288,7 @@ fn save_run<O>(run: &Run<O>) -> SavedRun<&str, &O> {
             Err(error) => SavedOutput::Error(error),
         },
         outcomes: run.outcomes().iter().map(save_outcome).collect(),
+        metrics: run.metrics().to_vec(),
     }
 }
 
@@ -216,10 +304,28 @@ fn save_outcome(outcome: &Outcome) -> SavedOutcome<&str> {
     }
 }
 
-fn load_run<O>(run: SavedRun<String, O>) -> Result<Run<O>, Error> {
+fn load_run<O>(run: SavedRun<String, O>, names: &Arc<Names>) -> Result<Run<O>, Error> {
+    for (found, what, expected, of) in [
+        (
+            run.outcomes.len(),
+            "outcomes",
+            names.scorers.len(),
+            "scorers",
+        ),
+        (run.metrics.len(), "values", names.metrics.len(), "metrics"),
+    ] {
+        if found != expected {
+            return Err(json(format!(
+                "trial {} of case {:?} has {found} {what} for {expected} {of}",
+                run.trial, run.case_id
+            )));
+        }
+    }
     let outcomes = run.outcomes.into_iter().map(load_outcome);
     Ok(Run {
+        names: Arc::clone(names),
         case_id: run.case_id,
+        tags: run.tags,
         trial: run.trial,
         duration: run.duration,
         output: match run.output {
@@ -227,6 +333,7 @@ fn load_run<O>(run: SavedRun<String, O>) -> Result<Run<O>, Error> {
             SavedOutput::Error(error) => Err(error),
         },
         outcomes: outcomes.collect::<Result<_, _>>()?,
+        metrics: run.metrics,
     })
 }
 

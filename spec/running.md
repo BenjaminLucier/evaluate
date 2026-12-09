@@ -16,8 +16,8 @@ output or an error. It can be an async closure, an async function or a type of y
 - Runs happen one at a time unless the eval sets how many can go at once. 0 counts as 1.
 - A run counts towards that limit until its last scorer is done. Its scorers take turns.
 - A slow run doesn't stop later ones from starting while there's room under the limit.
-- Two cases can't share an id, and two scorers can't share a name. The eval returns an error
-  before anything runs.
+- Two cases can't share an id, and two scorers or two metrics can't share a name. The eval returns
+  an error before anything runs.
 - A run whose subject returns an error isn't scored. It counts as an error for every scorer, and the
   eval carries on.
 - A callback can see each run as soon as it has been scored, in the order they finish.
@@ -33,4 +33,5 @@ output or an error. It can be an async closure, an async function or a type of y
 - One at a time is the default because providers limit how fast they can be called.
 - All runs share one task, so the crate needs no runtime and the subject doesn't have to be
   thread-safe. Waiting overlaps, computing doesn't.
-- Tags do nothing on their own. They are there for choosing which cases a scorer applies to.
+- Tags don't change what runs. They split up the report, and can choose which cases a scorer applies
+  to.

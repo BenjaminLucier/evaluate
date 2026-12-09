@@ -8,58 +8,62 @@ Evaluation harness for LLM applications and agents.
 
 > **Status:** experimental, `0.0.x`. Every release may break the API.
 
-Give it cases, the thing you're testing and some scorers. It runs each case, scores each output and
-reports the mean, the pass rate and the cases that failed.
+Test prompts, chains and agents from your own Rust code. Give it cases, the thing you're testing and
+some scorers, and it tells you how often the answers are good, which ones aren't and why.
 
-## Scope
+- **Your types.** Inputs, outputs and expected values are your own structs, checked by the compiler.
+- **Your setup.** Evals are plain async code in a test or a binary. There is no runner, no async
+  runtime and no model client: any provider works, and the only required dependency is `thiserror`.
+- **Numbers you can trust.** Means come with a confidence interval, timeouts don't count as wrong
+  answers, and comparisons tell a real change from chance.
 
-- **Cases** with an input, an optional expected value and tags.
-- **Subjects:** any async closure or function, or your own type through the `Subject` trait.
-- **Scorers:** `ExactMatch`, `Contains`, closures through `check`, and your own through the `Scorer`
-  trait. `on` points a scorer at part of the output, `when` limits it to some cases and `named`
-  renames it.
-- **LLM as judge:** a `Rubric` asks a model whether an output meets a criterion. The model is any
-  async closure or function from prompt to reply, or your own `Judge`.
-- **Trials:** run each case several times, because models don't answer the same way twice.
-- **Concurrency:** have several runs going at once, up to a limit you set.
-- **Reports** to print or to read from code, with the output and scores of every run. Errors, such
-  as timeouts, are counted apart from wrong answers.
-- **Metadata**, such as the model and the prompt version, kept in the report.
-- **Comparisons** with an earlier report, which tell a real change from the usual variation.
-- **Rescoring:** change a rubric and score the outputs you already have, without calling your model
-  again.
-- **JSON**, with the `json` feature: read cases from JSONL, and save reports and load them again.
+## Quick start
 
-The crate opens no files or connections, brings no async runtime and has one dependency,
-`thiserror`. The `json` feature adds serde and `serde_json`. Calling a model is your subject's job,
-so any provider works.
-
-## Example
+```sh
+cargo add evaluate
+cargo add tokio --features macros,rt-multi-thread
+```
 
 ```rust
-use evaluate::{Case, Contains, Error, Eval, Report};
+use evaluate::{Case, Contains, Error, Eval};
 
-async fn capitals() -> Result<Report<&'static str>, Error> {
+async fn ask(question: &&str) -> Result<String, Error> {
+    // Call your model here. `Error::subject` wraps any error it returns.
+    Ok(format!("{question} It's Paris."))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
     let cases = [
         Case::new("france", "What is the capital of France?").with_expected("Paris"),
         Case::new("japan", "What is the capital of Japan?").with_expected("Tokyo"),
     ];
 
-    // Call your model here.
-    let subject = async |_question: &&str| Ok("It is Paris.");
+    let report = Eval::new(cases, ask)
+        .scorer(Contains)
+        .check("short", |run| run.output.len() < 200)
+        .trials(3)
+        .concurrency(4)
+        .run()
+        .await?;
 
-    Eval::new(cases, subject).scorer(Contains).trials(3).concurrency(4).run().await
+    println!("{report}");
+    Ok(())
 }
 ```
 
-Await it on any runtime and print the report:
-
 ```text
-contains: mean 0.500, passed 3/6 (50.0%)
+contains: mean 0.500 (95% CI 0.100-0.900), passed 3/6 (50.0%)
   failing: japan
+short: mean 1.000 (95% CI 0.289-1.000), passed 6/6 (100.0%)
 ```
 
-For an agent, return what it did along with its answer, and check both:
+Print it with `{report:#}` to see why each run failed. The interval is wide because two cases say
+little about the next one.
+
+## Agents
+
+Return what the agent did along with its answer, and check both:
 
 ```rust
 use evaluate::{Case, Contains, Error, Eval, Report, on};
@@ -67,28 +71,90 @@ use evaluate::{Case, Contains, Error, Eval, Report, on};
 struct Reply {
     text: String,
     tools: Vec<String>,
+    tokens: u32,
+}
+
+async fn agent(_question: &&str) -> Result<Reply, Error> {
+    // Call your agent here.
+    Ok(Reply { text: "It's Paris.".into(), tools: vec!["search".into()], tokens: 120 })
 }
 
 async fn searches_first() -> Result<Report<Reply>, Error> {
     let cases = [Case::new("france", "What is the capital of France?").with_expected("Paris")];
 
-    // Call your agent here.
-    let agent = async |_question: &&str| {
-        Ok(Reply { text: "It is Paris.".into(), tools: vec!["search".into()] })
-    };
-
     Eval::new(cases, agent)
         .scorer(on(|reply: &Reply| &reply.text, Contains))
         .check("searched", |run| run.output.tools.iter().any(|tool| tool == "search"))
+        .metric("tokens", |run| f64::from(run.output.tokens))
         .run()
         .await
 }
 ```
 
+## A model as judge
+
+A `Rubric` asks a model whether an output meets a criterion. The judge is any async function from
+prompt to reply:
+
+```rust
+use evaluate::{Case, Error, Eval, Report, Rubric};
+
+async fn judge(_prompt: &str) -> Result<String, Error> {
+    // Call your judge model here.
+    Ok("It apologises.\nPASS".into())
+}
+
+async fn support_replies() -> Result<Report<&'static str>, Error> {
+    let cases = [Case::<&str>::new("late", "Where is my order?")];
+    let support_bot = async |_: &&str| Ok("Sorry about the wait! It arrives tomorrow.");
+
+    Eval::new(cases, support_bot)
+        .scorer(Rubric::new("polite", "The reply is polite and takes the blame.", judge))
+        .run()
+        .await
+}
+```
+
+## Did it get better?
+
+Compare with an earlier report, for example after changing the prompt:
+
+```rust
+use evaluate::{Report, Verdict};
+
+fn got_worse(report: &Report<String>, baseline: &Report<String>) -> bool {
+    let comparison = report.compare(baseline);
+    println!("{comparison}");
+    comparison.scorers().iter().any(|scorer| scorer.verdict() == Some(Verdict::Worse))
+}
+```
+
+```text
+metadata prompt: v1 -> v2
+polite: mean 1.000 -> 0.900, worse (p = 0.0001, cases: 40, runs: 120 -> 120)
+  worse: refund, delay, angry, thanks
+```
+
+The [recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete check for CI.
+
+## What's included
+
+| | |
+|---|---|
+| **Scoring** | `ExactMatch`, `Contains`, `Rubric`, closures with `check`, or your own `Scorer` |
+| **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
+| **Running** | Trials, a concurrency limit and a callback for progress |
+| **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |
+| **Saving money** | `resume` an interrupted eval, or `rescore` saved outputs with a new rubric |
+| **Files**, with the `json` feature | Cases from JSONL, a log of runs, and saved reports |
+
+Timeouts, retries and handling panics are up to your code. The recipes show how.
+
 ## Roadmap
 
-- `evaluate-cli`
-- Adapters for rig and ADK
+- `evaluate-cli`, to show, compare and export saved reports
+- Multiple-choice questions, with the options rotated between trials
+- More examples, including an agent built with rig
 
 ## Minimum Rust version
 

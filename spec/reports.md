@@ -1,6 +1,6 @@
 ---
-code: [src/report.rs]
-tests: [tests/report.rs]
+code: [src/report.rs, src/metric.rs]
+tests: [tests/report.rs, tests/metrics.rs]
 ---
 # Reports
 
@@ -15,6 +15,12 @@ runs, its failures and its errors. Failures and errors name the case and the tri
 reason when the scorer gave one. Printing a report shows the numbers and the ids of the failing
 cases and the cases with errors.
 
+A mean comes with a 95% confidence interval: where it would be with many more cases like these. A
+report can be narrowed down to the cases with one tag, and printing it shows each tag's mean.
+
+A metric is a number of your own for each run, such as its cost. The report has the total, the mean,
+the lowest and the highest.
+
 ## Rules
 - Runs are listed case by case and trial by trial, whatever order they finished in. Trials count
   from 1.
@@ -28,7 +34,11 @@ cases and the cases with errors.
 - A case that fails any trial is a failing case, and is listed once. Cases with errors work the same
   way, and a case can be both.
 - The detailed printout (`{:#}`) lists every failed run with its reason and every error.
-- If nothing was scored, there is no mean and no pass rate.
+- The interval uses one mean per case, with two perfect scores and two zeros added. It never goes
+  outside 0 to 1.
+- Metrics leave out runs without a value: the closure returned none, NaN or infinity, or the subject
+  failed. Two metrics can't share a name.
+- If nothing was scored, there is no mean, no interval and no pass rate.
 
 ## Not obvious
 - A timeout says nothing about how good the answers are, so an outage doesn't lower the mean. The
@@ -36,6 +46,14 @@ cases and the cases with errors.
   should look at the errors too.
 - When a hard case loses trials to timeouts, weighing every run the same would lift the mean. The
   pass rate stays a plain count, so that "passed 3/4" is true. The two can differ for that reason.
+- The textbook interval has no width when every case passes. In simulations with 5 cases and a true
+  pass rate of 95%, it held the true value 22% of the time. With the four added scores it was 97%,
+  and at least 93% in every other setting tried. With few cases it is often wider than it has to be.
+- The interval is about other cases, the comparison with a baseline about the same ones. So two
+  intervals can overlap when the comparison finds a real change.
+- Trials of a case aren't separate evidence about other cases, so the interval counts cases.
+- What a failed run cost isn't counted, because the subject returned no output to read it from.
+- Comparing two reports doesn't cover metrics.
 - There is no overall "passed" result. An eval that ran nothing has no failures either, and
   shouldn't look like a success.
 - Errors are kept as text, so a report can be cloned and compared.
