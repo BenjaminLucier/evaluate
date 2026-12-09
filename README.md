@@ -14,8 +14,9 @@ reports the mean, the pass rate and the cases that failed.
 
 - **Cases** with an input, an optional expected value and tags.
 - **Subjects:** any async closure or function, or your own type through the `Subject` trait.
-- **Scorers:** `ExactMatch`, `Contains`, and your own through the `Scorer` trait. `when` limits a
-  scorer to some of the cases.
+- **Scorers:** `ExactMatch`, `Contains`, closures through `check`, and your own through the `Scorer`
+  trait. `on` points a scorer at part of the output, `when` limits it to some cases and `named`
+  renames it.
 - **LLM as judge:** a `Rubric` asks a model whether an output meets a criterion. The model is any
   async closure or function from prompt to reply, or your own `Judge`.
 - **Trials:** run each case several times, because models don't answer the same way twice.
@@ -53,6 +54,32 @@ Await it on any runtime and print the report:
 ```text
 contains: mean 0.500, passed 3/6 (50.0%)
   failing: japan
+```
+
+For an agent, return what it did along with its answer, and check both:
+
+```rust
+use evaluate::{Case, Contains, Error, Eval, Report, on};
+
+struct Reply {
+    text: String,
+    tools: Vec<String>,
+}
+
+async fn searches_first() -> Result<Report<Reply>, Error> {
+    let cases = [Case::new("france", "What is the capital of France?").with_expected("Paris")];
+
+    // Call your agent here.
+    let agent = async |_question: &&str| {
+        Ok(Reply { text: "It is Paris.".into(), tools: vec!["search".into()] })
+    };
+
+    Eval::new(cases, agent)
+        .scorer(on(|reply: &Reply| &reply.text, Contains))
+        .check("searched", |run| run.output.tools.iter().any(|tool| tool == "search"))
+        .run()
+        .await
+}
 ```
 
 ## Roadmap

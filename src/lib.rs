@@ -66,6 +66,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+mod adapters;
 mod case;
 mod compare;
 mod concurrent;
@@ -81,6 +82,7 @@ mod scorer;
 mod scorers;
 mod subject;
 
+pub use adapters::{Check, Named, On, When, named, on, when};
 pub use case::Case;
 pub use compare::{Comparison, MetadataChange, ScorerComparison, Verdict};
 pub use context::Context;
@@ -89,7 +91,7 @@ pub use eval::Eval;
 pub use judge::{Judge, Rubric};
 pub use report::{ErroredRun, Failure, Outcome, Report, Run, ScorerReport};
 pub use score::Score;
-pub use scorer::{Contains, ExactMatch, Scorer, When, when};
+pub use scorer::{Contains, ExactMatch, Scorer};
 pub use subject::Subject;
 
 /// Compiles the README's example.

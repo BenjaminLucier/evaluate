@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::concurrent::run_all;
 use crate::scorers::Scorers;
-use crate::{Case, Context, Error, Report, Run, Scorer, Subject};
+use crate::{Case, Check, Context, Error, Report, Run, Score, Scorer, Subject};
 
 /// An evaluation: the cases, the subject to run on them, and the scorers that judge its outputs.
 ///
@@ -47,6 +47,38 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             concurrency: self.concurrency,
             metadata: self.metadata,
         }
+    }
+
+    /// Adds a closure as a scorer called `name`. It returns whether the output passes, or a
+    /// [`Score`] to give a reason or a value in between.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use evaluate::{Case, Eval, Score};
+    ///
+    /// let cases = [Case::<&str>::new("poem", "Write a poem about the sea.")];
+    /// let subject = async |_: &&str| Ok(String::from("Waves, waves, waves."));
+    ///
+    /// let eval = Eval::new(cases, subject)
+    ///     .check("fast", |run| run.duration < Duration::from_secs(5))
+    ///     .check("short", |run| match run.output.len() {
+    ///         0..=500 => Score::pass(),
+    ///         len => Score::fail(format!("{len} bytes")),
+    ///     });
+    /// ```
+    ///
+    /// A check that has to wait, can fail with an error or skips some cases is a [`Scorer`] of your
+    /// own.
+    pub fn check<F, R>(self, name: impl Into<String>, check: F) -> Eval<I, E, S, (K, Check<F>)>
+    where
+        F: Fn(Context<'_, I, S::Output, E>) -> R,
+        R: Into<Score>,
+    {
+        self.scorer(Check {
+            name: name.into(),
+            check,
+        })
     }
 
     /// Runs the subject `trials` times on each case instead of once, since models rarely answer
