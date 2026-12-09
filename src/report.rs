@@ -1,47 +1,116 @@
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::Score;
+use crate::sample_size;
+use crate::scorers::Names;
+use crate::{Error, MetricReport, Score};
 
-/// The results of an [`Eval`](crate::Eval): every [`Run`], and one [`ScorerReport`] per scorer.
+/// The results of an [`Eval`](crate::Eval): every [`Run`], one [`ScorerReport`] per scorer and one
+/// [`MetricReport`] per metric.
 ///
-/// `O` is the subject's output. The [`Display`](fmt::Display) output is a summary to print.
+/// `O` is the subject's output. Print it with `{}` for a summary, or with `{:#}` to list
+/// every failed run with its reason and every error.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report<O> {
+    metadata: BTreeMap<String, String>,
+    names: Arc<Names>,
     scorers: Vec<ScorerReport>,
+    metrics: Vec<MetricReport>,
     runs: Vec<Run<O>>,
 }
 
 impl<O> Report<O> {
-    pub(crate) fn new(scorers: Vec<String>) -> Self {
+    pub(crate) fn new(names: Names, metadata: BTreeMap<String, String>) -> Result<Self, Error> {
+        names.check()?;
+        Ok(Self::empty(Arc::new(names), metadata))
+    }
+
+    fn empty(names: Arc<Names>, metadata: BTreeMap<String, String>) -> Self {
+        let scorers = names.scorers.iter().cloned();
+        let metrics = names.metrics.iter().cloned();
         Self {
-            scorers: scorers.into_iter().map(ScorerReport::new).collect(),
+            metadata,
+            scorers: scorers.map(ScorerReport::new).collect(),
+            metrics: metrics.map(MetricReport::new).collect(),
+            names,
             runs: Vec::new(),
         }
     }
 
+    pub(crate) fn names(&self) -> &Arc<Names> {
+        &self.names
+    }
+
+    /// Adds a run. A case's runs have to be added one after the other.
     pub(crate) fn record(&mut self, run: Run<O>) {
-        match &run.result {
-            Ok((_, scores)) => {
-                for (scorer, score) in self.scorers.iter_mut().zip(scores) {
-                    match score {
-                        Ok(score) => scorer.record(&run, score),
-                        Err(error) => scorer.record_error(&run, error),
-                    }
-                }
-            }
-            Err(error) => {
-                for scorer in &mut self.scorers {
-                    scorer.record_error(&run, error);
-                }
+        for (scorer, outcome) in self.scorers.iter_mut().zip(&run.outcomes) {
+            scorer.record(&run, outcome);
+        }
+        for (metric, value) in self.metrics.iter_mut().zip(&run.metrics) {
+            if let Some(value) = value {
+                metric.record(*value);
             }
         }
         self.runs.push(run);
     }
 
+    /// What [`Eval::metadata`](crate::Eval::metadata) noted about the eval.
+    pub fn metadata(&self) -> &BTreeMap<String, String> {
+        &self.metadata
+    }
+
+    /// Notes something more about the eval, or replaces what was noted under `key`.
+    pub fn set_metadata(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        self.metadata.insert(key.into(), value.into());
+    }
+
+    pub(crate) fn into_parts(self) -> (BTreeMap<String, String>, Vec<Run<O>>) {
+        (self.metadata, self.runs)
+    }
+
     /// Each scorer's results, in the order the scorers were added.
     pub fn scorers(&self) -> &[ScorerReport] {
         &self.scorers
+    }
+
+    /// What each metric adds up to, in the order the metrics were added.
+    pub fn metrics(&self) -> &[MetricReport] {
+        &self.metrics
+    }
+
+    /// Every tag of the cases that ran, each listed once, in the order of the eval's cases.
+    pub fn tags(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        let tags = self.runs.iter().flat_map(Run::tags).map(String::as_str);
+        tags.filter(|tag| seen.insert(*tag)).collect()
+    }
+
+    /// The report of just the cases with this tag. With a tag that no case has, it is empty.
+    ///
+    /// To compare one tag's cases with a baseline, take them from both reports:
+    ///
+    /// ```
+    /// use evaluate::{Comparison, Report};
+    ///
+    /// fn hard_cases(report: &Report<String>, baseline: &Report<String>) -> Comparison {
+    ///     report.tagged("hard").compare(&baseline.tagged("hard"))
+    /// }
+    /// ```
+    pub fn tagged(&self, tag: &str) -> Report<&O> {
+        let mut report = Report::empty(Arc::clone(&self.names), self.metadata.clone());
+        for run in &self.runs {
+            if run.tags.iter().any(|t| t == tag) {
+                report.record(run.by_ref());
+            }
+        }
+        report
+    }
+
+    /// The runs, for [`Eval::resume`](crate::Eval::resume).
+    pub fn into_runs(self) -> Vec<Run<O>> {
+        self.runs
     }
 
     /// Every trial of every case: all the trials of the first case, then the next case, even if
@@ -54,13 +123,26 @@ impl<O> Report<O> {
 impl<O> fmt::Display for Report<O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.scorers.is_empty() {
-            return f.write_str("no scorers");
+            f.write_str("no scorers")?;
         }
+        let tags = self.tags().into_iter();
+        let by_tag: Vec<_> = tags.map(|tag| (tag, self.tagged(tag).scorers)).collect();
         for (i, scorer) in self.scorers.iter().enumerate() {
             if i > 0 {
                 f.write_str("\n")?;
             }
-            write!(f, "{scorer}")?;
+            scorer.fmt(f)?;
+            let means: Vec<_> = by_tag
+                .iter()
+                .filter_map(|(tag, scorers)| Some((tag, scorers[i].mean()?)))
+                .map(|(tag, mean)| format!("{tag} {mean:.3}"))
+                .collect();
+            if !means.is_empty() {
+                write!(f, "\n  by tag: {}", means.join(", "))?;
+            }
+        }
+        for metric in &self.metrics {
+            write!(f, "\n{metric}")?;
         }
         Ok(())
     }
@@ -69,31 +151,26 @@ impl<O> fmt::Display for Report<O> {
 /// One trial of one case: what the subject returned, how long it took and how it scored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run<O> {
-    case_id: String,
-    trial: usize,
-    duration: Duration,
-    /// The output and each scorer's verdict on it, or the subject's error.
-    result: Result<(O, Vec<Result<Score, String>>), String>,
+    /// What the outcomes and metrics belong to, so that a run makes sense without its report.
+    pub(crate) names: Arc<Names>,
+    pub(crate) case_id: String,
+    pub(crate) tags: Vec<String>,
+    pub(crate) trial: usize,
+    pub(crate) duration: Duration,
+    pub(crate) output: Result<O, String>,
+    pub(crate) outcomes: Vec<Outcome>,
+    pub(crate) metrics: Vec<Option<f64>>,
 }
 
 impl<O> Run<O> {
-    pub(crate) fn new(
-        case_id: String,
-        trial: usize,
-        duration: Duration,
-        result: Result<(O, Vec<Result<Score, String>>), String>,
-    ) -> Self {
-        Self {
-            case_id,
-            trial,
-            duration,
-            result,
-        }
-    }
-
     /// The id of the case that was run.
     pub fn case_id(&self) -> &str {
         &self.case_id
+    }
+
+    /// The case's tags.
+    pub fn tags(&self) -> &[String] {
+        &self.tags
     }
 
     /// Which trial of the case this was, counting from 1.
@@ -114,18 +191,52 @@ impl<O> Run<O> {
     ///
     /// The subject's error and its causes, as text, if it returned one.
     pub fn output(&self) -> Result<&O, &str> {
-        match &self.result {
-            Ok((output, _)) => Ok(output),
-            Err(error) => Err(error),
-        }
+        self.output.as_ref().map_err(String::as_str)
     }
 
-    /// Each scorer's verdict, or its error as text, in the order of [`Report::scorers`]. Empty if
-    /// the subject returned an error, since there was nothing to score.
-    pub fn scores(&self) -> &[Result<Score, String>] {
-        match &self.result {
-            Ok((_, scores)) => scores,
-            Err(_) => &[],
+    /// What each scorer made of the run, in the order of [`Report::scorers`].
+    pub fn outcomes(&self) -> &[Outcome] {
+        &self.outcomes
+    }
+
+    /// Each metric's value, in the order of [`Report::metrics`]. All are `None` if the subject
+    /// failed.
+    pub fn metrics(&self) -> &[Option<f64>] {
+        &self.metrics
+    }
+
+    fn by_ref(&self) -> Run<&O> {
+        Run {
+            names: Arc::clone(&self.names),
+            case_id: self.case_id.clone(),
+            tags: self.tags.clone(),
+            trial: self.trial,
+            duration: self.duration,
+            output: self.output.as_ref().map_err(String::clone),
+            outcomes: self.outcomes.clone(),
+            metrics: self.metrics.clone(),
+        }
+    }
+}
+
+/// What one scorer made of one run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The scorer's verdict.
+    Scored(Score),
+    /// There is no verdict, because the subject or the scorer returned this error. It is kept as
+    /// text, with its causes.
+    Errored(String),
+    /// The scorer doesn't [apply](crate::Scorer::applies_to) to the case.
+    Skipped,
+}
+
+impl Outcome {
+    /// The verdict, if there is one.
+    pub fn score(&self) -> Option<&Score> {
+        match self {
+            Self::Scored(score) => Some(score),
+            Self::Errored(_) | Self::Skipped => None,
         }
     }
 }
@@ -134,32 +245,73 @@ impl<O> Run<O> {
 ///
 /// Runs that ended in an error have no score, so they are left out of the mean and the pass rate.
 /// Before trusting either number, check [`errors`](Self::errors): one pass and nine timeouts is a
-/// pass rate of 1.
+/// pass rate of 1. Skipped runs are left out too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScorerReport {
     name: String,
+    /// The cases with a score, in order.
+    cases: Vec<CaseTotal>,
+    passed: usize,
+    skipped: usize,
+    failures: Vec<Failure>,
+    errors: Vec<ErroredRun>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CaseTotal {
+    id: String,
     n: usize,
     passed: usize,
     total: f64,
-    failures: Vec<Failure>,
-    errors: Vec<ErroredRun>,
+}
+
+impl CaseTotal {
+    /// The share of the ways to pick `k` of the runs where all of them are among `wanted` runs, or
+    /// `None` if there are fewer than `k` runs.
+    fn all_among(&self, wanted: usize, k: usize) -> Option<f64> {
+        let pick = |i| as_f64(wanted.saturating_sub(i)) / as_f64(self.n - i);
+        (k <= self.n).then(|| (0..k).map(pick).product())
+    }
 }
 
 impl ScorerReport {
     fn new(name: String) -> Self {
         Self {
             name,
-            n: 0,
+            cases: Vec::new(),
             passed: 0,
-            total: 0.0,
+            skipped: 0,
             failures: Vec::new(),
             errors: Vec::new(),
         }
     }
 
-    fn record<O>(&mut self, run: &Run<O>, score: &Score) {
-        self.n += 1;
-        self.total += score.value();
+    fn record<O>(&mut self, run: &Run<O>, outcome: &Outcome) {
+        match outcome {
+            Outcome::Scored(score) => self.record_score(run, score),
+            Outcome::Errored(error) => self.errors.push(ErroredRun {
+                case_id: run.case_id.clone(),
+                trial: run.trial,
+                error: error.clone(),
+            }),
+            Outcome::Skipped => self.skipped += 1,
+        }
+    }
+
+    fn record_score<O>(&mut self, run: &Run<O>, score: &Score) {
+        match self.cases.last_mut() {
+            Some(case) if case.id == run.case_id => {
+                case.n += 1;
+                case.passed += usize::from(score.passed());
+                case.total += score.value();
+            }
+            _ => self.cases.push(CaseTotal {
+                id: run.case_id.clone(),
+                n: 1,
+                passed: usize::from(score.passed()),
+                total: score.value(),
+            }),
+        }
         if score.passed() {
             self.passed += 1;
         } else {
@@ -171,32 +323,129 @@ impl ScorerReport {
         }
     }
 
-    fn record_error<O>(&mut self, run: &Run<O>, error: &str) {
-        self.errors.push(ErroredRun {
-            case_id: run.case_id.clone(),
-            trial: run.trial,
-            error: error.to_owned(),
-        });
-    }
-
     /// The scorer's name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// How many runs were scored. Add the number of [`errors`](Self::errors) for how many ran.
+    /// How many runs were scored. The rest are [`errors`](Self::errors) or
+    /// [`skipped`](Self::skipped).
     pub fn n(&self) -> usize {
-        self.n
+        self.cases.iter().map(|case| case.n).sum()
+    }
+
+    /// How many cases have at least one scored run. The mean and the interval rest on these.
+    pub fn cases(&self) -> usize {
+        self.cases.len()
+    }
+
+    /// How many runs were skipped, because the scorer doesn't
+    /// [apply](crate::Scorer::applies_to) to their case.
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     /// The mean score, from 0 to 1, or `None` if nothing was scored.
+    ///
+    /// This is the mean of each case's own mean, so a case that lost some trials to errors counts
+    /// as much as any other.
     pub fn mean(&self) -> Option<f64> {
-        self.per_run(self.total)
+        (!self.cases.is_empty()).then(|| self.case_means().sum::<f64>() / as_f64(self.cases.len()))
+    }
+
+    fn case_means(&self) -> impl Iterator<Item = f64> {
+        self.cases.iter().map(|case| case.total / as_f64(case.n))
+    }
+
+    /// A 95% confidence interval for the [`mean`](Self::mean), as its low and high end, or `None`
+    /// if nothing was scored. It says where the mean would be with many more cases like these.
+    ///
+    /// It gets narrower with more cases. More trials help less, because they say nothing about
+    /// other cases. To tell whether a change made a difference, use [`Report::compare`]: two
+    /// reports on the same cases can differ for real even if their intervals overlap.
+    ///
+    /// This is the "plus four" interval, worked out from each case's mean with two perfect scores
+    /// and two zeros added. Without those, a few cases that all pass would leave no doubt at all.
+    pub fn interval(&self) -> Option<(f64, f64)> {
+        let (mean, variance) = self.spread()?;
+        let margin = 1.96 * (variance / as_f64(self.cases.len() + 4)).sqrt();
+        Some(((mean - margin).max(0.0), (mean + margin).min(1.0)))
+    }
+
+    /// The mean and the variance of the case means, with two perfect scores and two zeros added,
+    /// or `None` if nothing was scored.
+    fn spread(&self) -> Option<(f64, f64)> {
+        if self.cases.is_empty() {
+            return None;
+        }
+        let scores = || self.case_means().chain([0.0, 0.0, 1.0, 1.0]);
+        let n = as_f64(self.cases.len() + 4);
+        let mean = scores().sum::<f64>() / n;
+        let variance = scores().map(|score| (score - mean).powi(2)).sum::<f64>() / n;
+        Some((mean, variance))
+    }
+
+    /// How many cases like these, with as many trials, the [`interval`](Self::interval) needs to
+    /// reach no further than `margin` either side of the mean. `None` if nothing was scored, or
+    /// unless `margin` is above 0 and at most 1.
+    ///
+    /// It goes by how much the case means vary here, so a first run of 20 or 30 cases makes it
+    /// worth trusting. Before any run, [`cases_for_margin`](crate::cases_for_margin) gives a number
+    /// that holds whatever the scores.
+    ///
+    /// ```
+    /// use evaluate::Report;
+    ///
+    /// fn more_cases(report: &Report<String>) -> Option<usize> {
+    ///     let needed = report.scorers()[0].cases_for_margin(0.05)?;
+    ///     Some(needed.saturating_sub(report.scorers()[0].cases()))
+    /// }
+    /// ```
+    pub fn cases_for_margin(&self, margin: f64) -> Option<usize> {
+        let (_, variance) = self.spread()?;
+        sample_size::for_margin(variance, margin)
     }
 
     /// The share of scored runs that passed, from 0 to 1, or `None` if nothing was scored.
+    ///
+    /// Every run counts the same here, so when some cases lost trials to errors this can differ
+    /// from the [`mean`](Self::mean) even if each score is 0 or 1.
     pub fn pass_rate(&self) -> Option<f64> {
-        self.per_run(as_f64(self.passed))
+        let n = self.n();
+        (n > 0).then(|| as_f64(self.passed) / as_f64(n))
+    }
+
+    /// How likely `k` trials of a case are to all pass, from 0 to 1, as a mean over the cases. Also
+    /// known as pass^k. It shows whether you can rely on the subject: one that passes 90% of the
+    /// time gets through 8 trials in a row only 43% of the time.
+    ///
+    /// It is worked out from every way to pick `k` of a case's scored runs, so `k` can be lower
+    /// than the number of trials. Cases with fewer than `k` scored runs are left out, and it is
+    /// `None` if that leaves no cases.
+    pub fn all_pass(&self, k: usize) -> Option<f64> {
+        self.mean_over_cases(|case| case.all_among(case.passed, k))
+    }
+
+    /// How likely at least one of `k` trials of a case is to pass, from 0 to 1, as a mean over the
+    /// cases. Also known as pass@k. It is for subjects that get several tries, where something
+    /// picks the good one.
+    ///
+    /// It is worked out like [`all_pass`](Self::all_pass), and leaves out the same cases.
+    pub fn any_pass(&self, k: usize) -> Option<f64> {
+        self.mean_over_cases(|case| Some(1.0 - case.all_among(case.n - case.passed, k)?))
+    }
+
+    fn mean_over_cases(&self, value: impl Fn(&CaseTotal) -> Option<f64>) -> Option<f64> {
+        let values: Vec<_> = self.cases.iter().filter_map(value).collect();
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / as_f64(values.len()))
+    }
+
+    /// The ids of the cases that passed some trials and failed others, in the order of the eval's
+    /// cases. They are in [`failing_cases`](Self::failing_cases) too.
+    pub fn flaky_cases(&self) -> Vec<&str> {
+        let flaky = |case: &&CaseTotal| 0 < case.passed && case.passed < case.n;
+        let cases = self.cases.iter().filter(flaky);
+        cases.map(|case| case.id.as_str()).collect()
     }
 
     /// Every scored run that failed, in the order of [`Report::runs`].
@@ -221,24 +470,58 @@ impl ScorerReport {
     pub fn errored_cases(&self) -> Vec<&str> {
         distinct(self.errors.iter().map(ErroredRun::case_id))
     }
+}
 
-    fn per_run(&self, total: f64) -> Option<f64> {
-        (self.n > 0).then(|| total / as_f64(self.n))
+impl ScorerReport {
+    /// The flaky cases, and how likely all or any trials are to pass. That is for as many trials as
+    /// every case has, so that no case is left out.
+    fn fmt_flaky(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let flaky = self.flaky_cases();
+        if flaky.is_empty() {
+            return Ok(());
+        }
+        write!(f, "\n  flaky: {}", flaky.join(", "))?;
+        let k = self.cases.iter().map(|case| case.n).min().unwrap_or(0);
+        match (self.all_pass(k), self.any_pass(k)) {
+            (Some(all), Some(any)) if k > 1 => write!(
+                f,
+                "\n  over {k} trials: all pass {:.1}%, at least one passes {:.1}%",
+                all * 100.0,
+                any * 100.0
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    fn fmt_details(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.failures.is_empty() {
+            f.write_str("\n  failing:")?;
+            for failure in &self.failures {
+                fmt_run(f, &failure.case_id, failure.trial, failure.reason())?;
+            }
+        }
+        if !self.errors.is_empty() {
+            f.write_str("\n  errors:")?;
+            for run in &self.errors {
+                fmt_run(f, &run.case_id, run.trial, Some(&run.error))?;
+            }
+        }
+        Ok(())
     }
 }
 
 impl fmt::Display for ScorerReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.name)?;
-        match (self.mean(), self.pass_rate()) {
-            (Some(mean), Some(pass_rate)) => write!(
+        match (self.mean(), self.interval(), self.pass_rate()) {
+            (Some(mean), Some((low, high)), Some(pass_rate)) => write!(
                 f,
-                "mean {mean:.3}, passed {}/{} ({:.1}%)",
+                "mean {mean:.3} (95% CI {low:.3}-{high:.3}), passed {}/{} ({:.1}%)",
                 self.passed,
-                self.n,
+                self.n(),
                 pass_rate * 100.0
             )?,
-            _ if self.errors.is_empty() => f.write_str("nothing ran")?,
+            _ if self.errors.is_empty() && self.skipped == 0 => f.write_str("nothing ran")?,
             _ => f.write_str("nothing scored")?,
         }
         match self.errors.len() {
@@ -246,13 +529,34 @@ impl fmt::Display for ScorerReport {
             1 => f.write_str(", 1 error")?,
             count => write!(f, ", {count} errors")?,
         }
+        if self.skipped > 0 {
+            write!(f, ", {} skipped", self.skipped)?;
+        }
+        if f.alternate() {
+            self.fmt_details(f)?;
+            return self.fmt_flaky(f);
+        }
         if !self.failures.is_empty() {
             write!(f, "\n  failing: {}", self.failing_cases().join(", "))?;
         }
         if !self.errors.is_empty() {
             write!(f, "\n  errors: {}", self.errored_cases().join(", "))?;
         }
-        Ok(())
+        self.fmt_flaky(f)
+    }
+}
+
+/// One line for a run, with why it is listed. A reason's other lines are indented under it.
+fn fmt_run(
+    f: &mut fmt::Formatter<'_>,
+    case_id: &str,
+    trial: usize,
+    reason: Option<&str>,
+) -> fmt::Result {
+    write!(f, "\n    {case_id}, trial {trial}")?;
+    match reason {
+        Some(reason) => write!(f, ": {}", reason.replace('\n', "\n      ")),
+        None => Ok(()),
     }
 }
 
@@ -307,7 +611,7 @@ impl ErroredRun {
 }
 
 /// Each id once. Runs are recorded case by case, so an id's repeats are neighbours.
-fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+pub(crate) fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut ids: Vec<_> = ids.collect();
     ids.dedup();
     ids
@@ -317,6 +621,6 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     clippy::cast_precision_loss,
     reason = "a count of runs is far below 2^52, where f64 stops being exact"
 )]
-fn as_f64(count: usize) -> f64 {
+pub(crate) fn as_f64(count: usize) -> f64 {
     count as f64
 }

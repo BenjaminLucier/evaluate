@@ -1,6 +1,6 @@
 [package]
 name = "evaluate"
-version = "0.0.4"
+version = "0.0.13"
 edition = "2024"
 # Async closures and `AsyncFn` (1.85). The MSRV job checks it; raised only in its own commit.
 rust-version = "1.85"
@@ -35,6 +35,10 @@ serde = { version = "1.0.229", features = ["derive"], optional = true }
 # `float_roundtrip` so that a saved score reads back as exactly the same number.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"], optional = true }
 thiserror = "2.0.21"
+
+[dev-dependencies]
+# For the recipes and for tests on a real runtime. The library itself needs none.
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [[test]]
 name = "json"

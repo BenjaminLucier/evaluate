@@ -5,13 +5,13 @@ mod common;
 use std::cell::RefCell;
 
 use common::{block_on, wait};
-use evaluate::{Case, Error, Eval, Rubric, Score, Scorer};
+use evaluate::{Case, Context, Error, Eval, Rubric, Score, Scorer};
 
 /// The score a rubric gives when its judge replies with `reply`.
 fn score(reply: &str) -> Result<Score, Error> {
     let judge = async |_: &str| Ok(reply.to_owned());
     let case = Case::<&str>::new("a", "question");
-    block_on(Rubric::new("rubric", "It is good.", judge).score(&case, &"answer"))
+    block_on(Rubric::new("rubric", "It is good.", judge).score(Context::new(&case, &"answer")))
 }
 
 /// The prompt a rubric sends for this case and output.
@@ -21,7 +21,10 @@ fn prompt(case: &Case<&str, &str>, output: &str) -> String {
         prompt.clone_into(&mut sent.borrow_mut());
         Ok(String::from("PASS"))
     };
-    block_on(Rubric::new("rubric", "It names the capital.", judge).score(case, &output)).unwrap();
+    block_on(
+        Rubric::new("rubric", "It names the capital.", judge).score(Context::new(case, &output)),
+    )
+    .unwrap();
     sent.into_inner()
 }
 
@@ -86,6 +89,21 @@ fn the_judge_sees_the_input_the_expected_value_the_output_and_the_criterion() {
 fn without_an_expected_value_there_is_no_reference_answer() {
     let prompt = prompt(&Case::new("france", "Capital of France?"), "Paris");
     assert!(!prompt.contains("Reference answer"), "{prompt}");
+}
+
+#[test]
+fn without_expected_hides_the_expected_value() {
+    let judge = async |prompt: &str| {
+        assert!(!prompt.contains("Paris"), "{prompt}");
+        Ok(String::from("PASS"))
+    };
+    let case = Case::new("france", "Capital of France?").with_expected("Paris");
+    let rubric = Rubric::new("polite", "It is polite.", judge).without_expected();
+    assert!(
+        block_on(rubric.score(Context::new(&case, &"Lyon")))
+            .unwrap()
+            .passed()
+    );
 }
 
 #[test]

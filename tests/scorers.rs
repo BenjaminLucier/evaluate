@@ -3,13 +3,13 @@
 mod common;
 
 use common::block_on;
-use evaluate::{Case, Contains, Error, ExactMatch, Score, Scorer};
+use evaluate::{Case, Contains, Context, Error, ExactMatch, Score, Scorer};
 
 #[test]
 fn exact_match_passes_an_equal_output() {
     let case = Case::new("sum", ()).with_expected(42);
     assert_eq!(
-        block_on(ExactMatch.score(&case, &42)).unwrap(),
+        block_on(ExactMatch.score(Context::new(&case, &42))).unwrap(),
         Score::pass()
     );
 }
@@ -18,20 +18,24 @@ fn exact_match_passes_an_equal_output() {
 fn exact_match_compares_different_types() {
     let case = Case::new("france", ()).with_expected("Paris");
     let output = String::from("Paris");
-    assert!(block_on(ExactMatch.score(&case, &output)).unwrap().passed());
+    assert!(
+        block_on(ExactMatch.score(Context::new(&case, &output)))
+            .unwrap()
+            .passed()
+    );
 }
 
 #[test]
 fn exact_match_fails_an_output_that_only_contains_the_expected_value() {
     let case = Case::new("france", ()).with_expected("Paris");
-    let score = block_on(ExactMatch.score(&case, &"Paris.")).unwrap();
+    let score = block_on(ExactMatch.score(Context::new(&case, &"Paris."))).unwrap();
     assert_eq!(score, Score::fail("the output is not the expected value"));
 }
 
 #[test]
 fn exact_match_fails_a_case_with_no_expected_value() {
     let case: Case<(), &str> = Case::new("france", ());
-    let score = block_on(ExactMatch.score(&case, &"Paris")).unwrap();
+    let score = block_on(ExactMatch.score(Context::new(&case, &"Paris"))).unwrap();
     assert_eq!(score, Score::fail("the case has no expected value"));
 }
 
@@ -40,7 +44,7 @@ fn contains_passes_an_output_with_the_expected_text_inside() {
     let case = Case::new("france", ()).with_expected("Paris");
     let output = String::from("It is Paris.");
     assert_eq!(
-        block_on(Contains.score(&case, &output)).unwrap(),
+        block_on(Contains.score(Context::new(&case, &output))).unwrap(),
         Score::pass()
     );
 }
@@ -48,14 +52,14 @@ fn contains_passes_an_output_with_the_expected_text_inside() {
 #[test]
 fn contains_matches_case() {
     let case = Case::new("france", ()).with_expected("Paris");
-    let score = block_on(Contains.score(&case, &"PARIS")).unwrap();
+    let score = block_on(Contains.score(Context::new(&case, &"PARIS"))).unwrap();
     assert_eq!(score, Score::fail("the output does not contain \"Paris\""));
 }
 
 #[test]
 fn contains_fails_a_case_with_no_expected_value() {
     let case: Case<(), &str> = Case::new("france", ());
-    let score = block_on(Contains.score(&case, &"Paris")).unwrap();
+    let score = block_on(Contains.score(Context::new(&case, &"Paris"))).unwrap();
     assert_eq!(score, Score::fail("the case has no expected value"));
 }
 

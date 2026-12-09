@@ -6,10 +6,14 @@
 //! The crate opens no files or connections and brings no async runtime: await
 //! [`Eval::run`] on whichever one you use.
 //!
+//! The [recipes] cover timeouts, retries, long evals, panics, checks per case, testing a judge and
+//! CI.
+//!
 //! # Features
 //!
-//! - `json`, off by default: read cases from JSONL with `Case::read_jsonl`, and save and load
-//!   reports with `Report::write_json` and `Report::read_json`. Adds serde and `serde_json`.
+//! - `json`, off by default: read cases from JSONL with `Case::read_jsonl`, save and load reports
+//!   with `Report::write_json` and `Report::read_json`, and log runs with `Run::write_jsonl` and
+//!   `Run::read_jsonl`. Adds serde and `serde_json`.
 //!
 //! # Example
 //!
@@ -52,10 +56,10 @@
 //! assert_eq!(
 //!     report.to_string(),
 //!     "\
-//! exact_match: mean 0.500, passed 1/2 (50.0%), 1 error
+//! exact_match: mean 0.500 (95% CI 0.100-0.900), passed 1/2 (50.0%), 1 error
 //!   failing: japan
 //!   errors: atlantis
-//! contains: mean 1.000, passed 2/2 (100.0%), 1 error
+//! contains: mean 1.000 (95% CI 0.289-1.000), passed 2/2 (100.0%), 1 error
 //!   errors: atlantis"
 //! );
 //! # Ok::<(), Error>(())
@@ -66,27 +70,45 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+mod adapters;
+mod agreement;
 mod case;
+mod compare;
 mod concurrent;
+mod context;
 mod error;
 mod eval;
 #[cfg(feature = "json")]
 mod json;
 mod judge;
+mod metric;
+mod pairwise;
 mod report;
+mod sample_size;
 mod score;
 mod scorer;
 mod scorers;
 mod subject;
 
+pub use adapters::{Check, Named, On, When, named, on, when};
+pub use agreement::Agreement;
 pub use case::Case;
+pub use compare::{Comparison, MetadataChange, MetricComparison, ScorerComparison, Trend, Verdict};
+pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;
 pub use judge::{Judge, Rubric};
-pub use report::{ErroredRun, Failure, Report, Run, ScorerReport};
+pub use metric::{Measured, MetricReport};
+pub use pairwise::Pairwise;
+pub use report::{ErroredRun, Failure, Outcome, Report, Run, ScorerReport};
+pub use sample_size::{cases_for_margin, cases_to_detect};
 pub use score::Score;
 pub use scorer::{Contains, ExactMatch, Scorer};
 pub use subject::Subject;
+
+#[cfg(any(doc, doctest))]
+#[doc = include_str!("../docs/recipes.md")]
+pub mod recipes {}
 
 /// Compiles the README's example.
 #[cfg(doctest)]

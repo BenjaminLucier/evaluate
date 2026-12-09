@@ -26,6 +26,19 @@ pub enum Error {
     #[error("more than one case has the id {0:?}")]
     DuplicateCaseId(String),
 
+    /// Two scorers of an eval have this name.
+    #[error("more than one scorer has the name {0:?}")]
+    DuplicateScorerName(String),
+
+    /// Two metrics of an eval have this name.
+    #[error("more than one metric has the name {0:?}")]
+    DuplicateMetricName(String),
+
+    /// [`Eval::rescore`](crate::Eval::rescore) got a report that doesn't go with its cases: only
+    /// one of them has a case with this id.
+    #[error("the case {0:?} is not in both the eval and the report")]
+    CaseMismatch(String),
+
     /// JSON couldn't be read or written. The cause is the error's
     /// [`source`](std::error::Error::source). Only the `json` feature's methods return this.
     #[error("the JSON could not be read or written")]
@@ -45,5 +58,17 @@ impl Error {
     /// An [`Error::Scorer`] caused by `cause`: any error, or a message.
     pub fn scorer(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Scorer(cause.into())
+    }
+
+    /// The error and everything that caused it, on one line.
+    pub(crate) fn describe(&self) -> String {
+        let mut description = self.to_string();
+        let mut source = std::error::Error::source(self);
+        while let Some(cause) = source {
+            description.push_str(": ");
+            description.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        description
     }
 }

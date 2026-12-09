@@ -1,6 +1,6 @@
 use std::fmt::{Debug, Write as _};
 
-use crate::{Case, Error, Score, Scorer};
+use crate::{Case, Context, Error, Score, Scorer};
 
 /// A model that answers the questions of a [`Rubric`]. Any provider works.
 ///
@@ -73,6 +73,7 @@ pub struct Rubric<J> {
     name: String,
     criterion: String,
     judge: J,
+    show_expected: bool,
 }
 
 impl<J: Judge> Rubric<J> {
@@ -84,7 +85,16 @@ impl<J: Judge> Rubric<J> {
             name: name.into(),
             criterion: criterion.into(),
             judge,
+            show_expected: true,
         }
+    }
+
+    /// Doesn't show the judge the case's expected value. Use this when it isn't an example of a
+    /// good answer, such as a list of checks for another scorer.
+    #[must_use]
+    pub fn without_expected(mut self) -> Self {
+        self.show_expected = false;
+        self
     }
 
     fn prompt<I: Debug, O: Debug, E: Debug>(&self, case: &Case<I, E>, output: &O) -> String {
@@ -98,7 +108,7 @@ impl<J: Judge> Rubric<J> {
              Input: {:?}\n",
             case.input
         );
-        if let Some(expected) = &case.expected {
+        if let Some(expected) = case.expected.as_ref().filter(|_| self.show_expected) {
             writeln!(prompt, "Reference answer: {expected:?}").expect("writing to a String");
         }
         write!(
@@ -127,17 +137,15 @@ where
         &self.name
     }
 
-    async fn score(&self, case: &Case<I, E>, output: &O) -> Result<Score, Error> {
-        let prompt = self.prompt(case, output);
+    async fn score(&self, context: Context<'_, I, O, E>) -> Result<Score, Error> {
+        let prompt = self.prompt(context.case, context.output);
         verdict(&self.judge.ask(&prompt).await?)
     }
 }
 
 /// Reads a reply whose last line is the verdict and whose other lines are the reason.
 fn verdict(reply: &str) -> Result<Score, Error> {
-    let reply = reply.trim();
-    let (reason, last) = reply.rsplit_once('\n').unwrap_or(("", reply));
-    let reason = reason.trim();
+    let (reason, last) = split_reply(reply);
 
     // Models like to write **PASS** or "Fail."
     let word = last.trim_matches(|c: char| !c.is_alphanumeric());
@@ -159,4 +167,11 @@ fn verdict(reply: &str) -> Result<Score, Error> {
             "the judge's last line is not PASS or FAIL: {last:?}"
         )))
     }
+}
+
+/// Splits a reply into its reason and its last line, which should be the verdict.
+pub(crate) fn split_reply(reply: &str) -> (&str, &str) {
+    let reply = reply.trim();
+    let (reason, last) = reply.rsplit_once('\n').unwrap_or(("", reply));
+    (reason.trim(), last)
 }

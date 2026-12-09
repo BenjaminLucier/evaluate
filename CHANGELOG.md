@@ -8,6 +8,60 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/BenjaminLucier/evaluate/compare/v0.0.12...v0.0.13) - 2026-12-09
+
+### Added
+
+- judge two answers side by side and work out how many cases an eval needs ([#25](https://github.com/BenjaminLucier/evaluate/pull/25))
+
+## [0.0.12](https://github.com/BenjaminLucier/evaluate/compare/v0.0.11...v0.0.12) - 2026-12-09
+
+### Added
+
+- measure reliability and judge agreement, and compare metrics ([#23](https://github.com/BenjaminLucier/evaluate/pull/23))
+
+## [0.0.11](https://github.com/BenjaminLucier/evaluate/compare/v0.0.10...v0.0.11) - 2026-12-09
+
+### Added
+
+- resume evals, add metrics, intervals and results by tag ([#21](https://github.com/BenjaminLucier/evaluate/pull/21))
+
+## [0.0.10](https://github.com/BenjaminLucier/evaluate/compare/v0.0.9...v0.0.10) - 2026-12-09
+
+### Added
+
+- score saved outputs again ([#19](https://github.com/BenjaminLucier/evaluate/pull/19))
+
+## [0.0.9](https://github.com/BenjaminLucier/evaluate/compare/v0.0.8...v0.0.9) - 2026-12-09
+
+### Added
+
+- show progress and the reasons for failures ([#17](https://github.com/BenjaminLucier/evaluate/pull/17))
+
+## [0.0.8](https://github.com/BenjaminLucier/evaluate/compare/v0.0.7...v0.0.8) - 2026-12-09
+
+### Added
+
+- check outputs with closures and judge parts of them ([#15](https://github.com/BenjaminLucier/evaluate/pull/15))
+
+## [0.0.7](https://github.com/BenjaminLucier/evaluate/compare/v0.0.6...v0.0.7) - 2026-12-08
+
+### Added
+
+- [**breaking**] give scorers a context and let them skip cases ([#13](https://github.com/BenjaminLucier/evaluate/pull/13))
+
+## [0.0.6](https://github.com/BenjaminLucier/evaluate/compare/v0.0.5...v0.0.6) - 2026-12-08
+
+### Added
+
+- [**breaking**] compare a report with a baseline ([#11](https://github.com/BenjaminLucier/evaluate/pull/11))
+
+## [0.0.5](https://github.com/BenjaminLucier/evaluate/compare/v0.0.4...v0.0.5) - 2026-12-08
+
+### Added
+
+- read cases from JSONL and save reports as JSON ([#9](https://github.com/BenjaminLucier/evaluate/pull/9))
+
 ## [0.0.4](https://github.com/BenjaminLucier/evaluate/compare/v0.0.3...v0.0.4) - 2026-12-08
 
 ### Added
