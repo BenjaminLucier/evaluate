@@ -360,7 +360,7 @@ fn nothing_ran_means_no_mean_and_no_pass_rate() {
 fn the_summary_lists_failing_cases_only_when_there_are_some() {
     assert_eq!(
         graded(&[1.0, 0.25, 0.0]).to_string(),
-        "graded: mean 0.417 (95% CI 0.115-0.813), passed 1/3 (33.3%)\n  failing: case-1, case-2"
+        "graded: mean 0.417 (95% CI 0.000-1.000), passed 1/3 (33.3%)\n  failing: case-1, case-2"
     );
     assert_eq!(
         graded(&[1.0]).to_string(),
@@ -486,4 +486,41 @@ fn the_summary_says_how_reliable_flaky_cases_make_it() {
     assert!(report.to_string().ends_with(reliability), "{report}");
     assert!(format!("{report:#}").ends_with(reliability), "{report:#}");
     assert!(!passing([("never", 0)], 2).to_string().contains("trials:"));
+}
+
+fn close(interval: (f64, f64), expected: (f64, f64)) -> bool {
+    (interval.0 - expected.0).abs() < 5e-4 && (interval.1 - expected.1).abs() < 5e-4
+}
+
+#[test]
+fn graded_scores_that_vary_little_get_a_narrow_interval() {
+    let mut values = vec![0.8; 10];
+    values.extend([0.9; 10]);
+    let report = graded(&values);
+    // t(19) = 2.093 times the square root of (19 * 0.0025 * 20/19 + 0.85 * 0.15) / 20 / 20.
+    let interval = report.scorers()[0].interval().unwrap();
+    assert!(close(interval, (0.806, 0.894)), "{interval:?}");
+}
+
+#[test]
+fn graded_cases_that_all_agree_still_leave_doubt() {
+    // t(4) = 2.776 times the square root of 0.8 * 0.2 / 5 / 5, cut off at 1.
+    let interval = graded(&[0.8; 5]).scorers()[0].interval().unwrap();
+    assert!(close(interval, (0.578, 1.0)), "{interval:?}");
+}
+
+#[test]
+fn one_graded_case_says_almost_nothing_about_others() {
+    let interval = graded(&[0.6]).scorers()[0].interval().unwrap();
+    assert_eq!(interval, (0.0, 1.0));
+}
+
+#[test]
+fn the_standard_error_is_the_plain_spread_of_the_case_means() {
+    // The case means 1, 0.25 and 0 have a variance of 0.2708, over 3 cases.
+    let error = graded(&[1.0, 0.25, 0.0]).scorers()[0]
+        .standard_error()
+        .unwrap();
+    assert!((error - 0.3005).abs() < 5e-5, "{error}");
+    assert_eq!(graded(&[0.6]).scorers()[0].standard_error(), None);
 }

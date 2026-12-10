@@ -3,9 +3,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::sample_size;
 use crate::scorers::Names;
 use crate::{Error, MetricReport, Score};
+use crate::{sample_size, stats};
 
 /// The results of an [`Eval`](crate::Eval): every [`Run`], one [`ScorerReport`] per scorer and one
 /// [`MetricReport`] per metric.
@@ -364,25 +364,65 @@ impl ScorerReport {
     /// other cases. To tell whether a change made a difference, use [`Report::compare`]: two
     /// reports on the same cases can differ for real even if their intervals overlap.
     ///
-    /// This is the "plus four" interval, worked out from each case's mean with two perfect scores
-    /// and two zeros added. Without those, a few cases that all pass would leave no doubt at all.
+    /// When every case's mean is 0 or 1, this is the "plus four" interval: two perfect scores and
+    /// two zeros are added, so a few cases that all pass don't leave no doubt at all. Otherwise it
+    /// is a Student's t interval on the case means, with one more case's worth of the widest spread
+    /// a mean like this allows mixed in, so cases that happen to agree don't make it too narrow.
     pub fn interval(&self) -> Option<(f64, f64)> {
-        let (mean, variance) = self.spread()?;
-        let margin = 1.96 * (variance / as_f64(self.cases.len() + 4)).sqrt();
-        Some(((mean - margin).max(0.0), (mean + margin).min(1.0)))
+        let spread = self.spread()?;
+        let margin = spread.multiplier * (spread.variance / as_f64(spread.values)).sqrt();
+        Some((
+            (spread.mean - margin).max(0.0),
+            (spread.mean + margin).min(1.0),
+        ))
     }
 
-    /// The mean and the variance of the case means, with two perfect scores and two zeros added,
-    /// or `None` if nothing was scored.
-    fn spread(&self) -> Option<(f64, f64)> {
-        if self.cases.is_empty() {
+    /// The standard error of the [`mean`](Self::mean): the spread of the case means divided by the
+    /// square root of their number, or `None` with fewer than two cases.
+    ///
+    /// This is the plain figure other tools report beside a mean, with nothing added. The
+    /// [`interval`](Self::interval) is not the mean give or take twice this, because it guards
+    /// against few cases and against cases that all agree.
+    pub fn standard_error(&self) -> Option<f64> {
+        let means: Vec<_> = self.case_means().collect();
+        (means.len() >= 2).then(|| (stats::sample_variance(&means) / as_f64(means.len())).sqrt())
+    }
+
+    /// What the interval is worked out from, or `None` if nothing was scored.
+    fn spread(&self) -> Option<Spread> {
+        let mut means: Vec<_> = self.case_means().collect();
+        if means.is_empty() {
             return None;
         }
-        let scores = || self.case_means().chain([0.0, 0.0, 1.0, 1.0]);
-        let n = as_f64(self.cases.len() + 4);
-        let mean = scores().sum::<f64>() / n;
-        let variance = scores().map(|score| (score - mean).powi(2)).sum::<f64>() / n;
-        Some((mean, variance))
+        #[expect(
+            clippy::float_cmp,
+            reason = "a case mean of exactly 0 or 1 is what is asked"
+        )]
+        let pass_or_fail = means.iter().all(|&mean| mean == 0.0 || mean == 1.0);
+        if pass_or_fail {
+            means.extend([0.0, 0.0, 1.0, 1.0]);
+            let mean = stats::mean(&means);
+            let squares: f64 = means.iter().map(|value| (value - mean).powi(2)).sum();
+            return Some(Spread {
+                mean,
+                variance: squares / as_f64(means.len()),
+                values: means.len(),
+                multiplier: stats::Z_975,
+                added: 4,
+            });
+        }
+        let cases = means.len();
+        let mean = stats::mean(&means);
+        // No values from 0 to 1 with this mean spread out more than this.
+        let widest = mean * (1.0 - mean);
+        let spread = stats::sample_variance(&means) * as_f64(cases - 1);
+        Some(Spread {
+            mean,
+            variance: (spread + widest) / as_f64(cases),
+            values: cases,
+            multiplier: stats::t_975(cases - 1),
+            added: 0,
+        })
     }
 
     /// How many cases like these, with as many trials, the [`interval`](Self::interval) needs to
@@ -402,8 +442,8 @@ impl ScorerReport {
     /// }
     /// ```
     pub fn cases_for_margin(&self, margin: f64) -> Option<usize> {
-        let (_, variance) = self.spread()?;
-        sample_size::for_margin(variance, margin)
+        let spread = self.spread()?;
+        sample_size::for_margin(spread.variance, margin, spread.added)
     }
 
     /// The share of scored runs that passed, from 0 to 1, or `None` if nothing was scored.
@@ -608,6 +648,18 @@ impl ErroredRun {
     pub fn error(&self) -> &str {
         &self.error
     }
+}
+
+/// The case means an interval is worked out from, and how.
+struct Spread {
+    mean: f64,
+    variance: f64,
+    /// How many values the variance is over, added ones included.
+    values: usize,
+    /// How many standard errors either side of the mean the interval reaches.
+    multiplier: f64,
+    /// How many scores the interval adds of its own.
+    added: usize,
 }
 
 /// Each id once. Runs are recorded case by case, so an id's repeats are neighbours.

@@ -1,5 +1,5 @@
 ---
-code: [src/report.rs, src/metric.rs]
+code: [src/report.rs, src/metric.rs, src/stats.rs]
 tests: [tests/report.rs, tests/metrics.rs]
 ---
 # Reports
@@ -15,8 +15,9 @@ runs, its failures and its errors. Failures and errors name the case and the tri
 reason when the scorer gave one. Printing a report shows the numbers and the ids of the failing
 cases and the cases with errors.
 
-A mean comes with a 95% confidence interval: where it would be with many more cases like these. A
-report can be narrowed down to the cases with one tag, and printing it shows each tag's mean.
+A mean comes with a 95% confidence interval: where it would be with many more cases like these,
+and its plain standard error. A report can be narrowed down to the cases with one tag, and printing
+it shows each tag's mean.
 
 With several trials, a scorer also has its flaky cases, and how likely k trials of a case are to all
 pass (pass^k) or to pass at least once (pass@k).
@@ -41,8 +42,13 @@ the lowest and the highest.
   averaged over the cases. Cases with fewer than k scored trials are left out.
 - If there are flaky cases, printing shows both for the number of trials that every case has.
 - The detailed printout (`{:#}`) lists every failed run with its reason and every error.
-- The interval uses one mean per case, with two perfect scores and two zeros added. It never goes
-  outside 0 to 1.
+- The interval uses one mean per case and never goes outside 0 to 1.
+- When every case's mean is 0 or 1, it is the "plus four" interval: two perfect scores and two
+  zeros are added.
+- Otherwise it is a Student's t interval on the case means. Their variance has one more case's worth
+  of the widest spread the mean allows (mean times one minus the mean) mixed in.
+- The standard error is the sample spread of the case means over the square root of their number,
+  with nothing added. It needs two cases.
 - Metrics leave out runs without a value: the closure returned none, NaN or infinity, or the subject
   failed. Two metrics can't share a name.
 - If nothing was scored, there is no mean, no interval and no pass rate.
@@ -56,6 +62,11 @@ the lowest and the highest.
 - The textbook interval has no width when every case passes. In simulations with 5 cases and a true
   pass rate of 95%, it held the true value 22% of the time. With the four added scores it was 97%,
   and at least 93% in every other setting tried. With few cases it is often wider than it has to be.
+- For graded scores the four added scores are far from the rest, and made the interval 1.6 to 2.2
+  times as wide as needed when the scores varied little. A plain t interval went the other way: on
+  skewed scores with 5 to 10 cases it held the true mean only 90% to 92% of the time, and it has no
+  width when every case agrees. With the added spread it held the true mean at least 94% of the time
+  in every setting simulated, from 3 to 50 cases (`research_notes/Prior art spike/`).
 - The interval is about other cases, the comparison with a baseline about the same ones. So two
   intervals can overlap when the comparison finds a real change.
 - Trials of a case aren't separate evidence about other cases, so the interval counts cases.
