@@ -99,6 +99,35 @@ let eval = Eval::new(cases, subject).check("checks", |run| {
 A `Rubric` in the same eval would show the judge that list as the reference answer. Turn that off
 with `Rubric::without_expected`.
 
+# Exact match as SQuAD scores it
+
+`ExactMatch` is strict: "Paris." isn't "paris". Benchmarks such as SQuAD compare after lowering the
+case and removing punctuation, articles and extra spaces. `normalize::squad` does exactly that, so
+a check reproduces their exact match, with every reference answer allowed.
+
+```rust
+use evaluate::{Case, Eval, Score, normalize};
+
+let cases = [Case::new("tower", "What is the tallest structure in Paris?")
+    .with_expected(vec!["The Eiffel Tower", "Eiffel Tower"])];
+let subject = async |_: &&str| Ok(String::from("the Eiffel tower."));
+
+let eval = Eval::new(cases, subject).check("exact_match_squad", |run| {
+    let Some(answers) = &run.case.expected else {
+        return Score::fail("the case has no answers");
+    };
+    let output = normalize::squad(run.output);
+    if answers.iter().any(|answer| normalize::squad(answer) == output) {
+        Score::pass()
+    } else {
+        Score::fail(format!("{output:?} is none of the answers"))
+    }
+});
+```
+
+The other functions in `normalize` do one step each, for a clean-up of your own. Report which one
+you used: the same answers score differently under each.
+
 # Tool calls whose arguments can vary
 
 `ToolCalls` compares calls with `==`, so the expected type decides what counts as a match. Make it

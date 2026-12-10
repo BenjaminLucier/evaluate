@@ -87,6 +87,7 @@ mod judge;
 mod jury;
 mod lists;
 mod metric;
+pub mod normalize;
 mod pairwise;
 mod report;
 mod retrieval;

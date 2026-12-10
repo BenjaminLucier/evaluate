@@ -165,6 +165,7 @@ scorer's results work it out from the real scores.
 | **Agents and RAG** | `ToolCalls` for an agent's tools, `Retrieval` for hit rate, MRR and nDCG |
 | **Classifiers** | A confusion matrix with precision, recall and F1 for each class |
 | **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
+| **Text clean-up** | `normalize` for case, punctuation, articles and spaces, and SQuAD's own |
 | **Combining scorers** | `all_of` and `at_least`, with a reason that names each part that failed |
 | **Running** | Trials, a concurrency limit and a callback for progress |
 | **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |

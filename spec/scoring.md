@@ -1,8 +1,8 @@
 ---
 code: [src/score.rs, src/scorer.rs, src/scorers.rs, src/adapters.rs, src/context.rs, src/lists.rs,
-  src/valid_json.rs, src/text.rs, src/combine.rs]
+  src/valid_json.rs, src/text.rs, src/combine.rs, src/normalize.rs]
 tests: [tests/scorers.rs, tests/adapters.rs, tests/lists.rs, tests/json.rs, tests/text.rs,
-  tests/combine.rs]
+  tests/combine.rs, tests/normalize.rs]
 ---
 # Scoring
 
@@ -49,6 +49,9 @@ pass.
 - A scorer can say which cases it applies to, and `when` does that for an existing scorer. Runs of
   the other cases are skipped, also when the subject returned an error.
 - A scorer that can't reach a verdict returns an error. Other scorers still judge the output.
+- `ExactMatch` and `Contains` compare text as it is. The `normalize` functions lower the case,
+  remove ASCII punctuation, remove the articles "a", "an" and "the" as whole words, and collapse
+  spaces, each on its own. `squad` does all four in SQuAD's order and gives what its script gives.
 - `all_of` and `at_least` take a tuple of up to 8 scorers, or a `Vec` of one type. Parts that don't
   apply to a case are left out, and the whole applies when any part does.
 - The combined score is the k-th highest of the parts' scores: the lowest for `all_of`, which needs
@@ -75,6 +78,10 @@ pass.
 - Words are split at anything that isn't a letter or digit, so "don't" is "don" and "t". The
   word measures don't drop words like "the" or "a", which only make sense in English.
 - `Similarity` keeps the reason when a close text passes, so a report shows what differed.
+- Exact match stays strict by default, because every benchmark normalises differently, and a
+  silent clean-up would make scores impossible to compare. The clean-up is a function you call, so
+  it shows in the code.
+- Only ASCII punctuation goes, as in SQuAD's script, so "«sea»" keeps its quotes.
 - Combining keeps each part's reason. Taking the product of the parts' scores, as some harnesses
   do, says that something failed but not what.
 - Combined parts aren't in the report on their own. To see each part's pass rate too, add them as
