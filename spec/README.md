@@ -17,5 +17,6 @@ Evaluation harness for LLM applications and agents.
 - [Agreement](agreement.md): test a judge against your own labels
 - [Classes](classes.md): a confusion matrix and its measures, for any number of classes
 - [Comparing with a baseline](compare.md): what got better or worse, and what could be chance
+- [Gates](gate.md): whether a comparison is good enough for CI to pass
 - [How many cases](sample-size.md): cases for a margin of error, or to notice a change
 - [Datasets and saved reports](json.md): cases from JSONL, and reports to and from JSON

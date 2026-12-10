@@ -178,28 +178,28 @@ that is more than chance shows in its interval: if the whole of it is above 0.5,
 
 # Failing CI when scores drop
 
-Save a good report, commit it, and compare with it. Look at the errors and the cases that weren't
-compared too, or an outage passes.
+Save a good report, commit it, and compare with it. A `Gate` fails on errors and on cases that
+weren't compared as well as on a drop, so an outage doesn't pass.
 
 ```rust
 # #[cfg(feature = "json")]
 fn gate(report: &evaluate::Report<String>) -> Result<(), Box<dyn std::error::Error>> {
-    use evaluate::{Report, Verdict};
+    use evaluate::{Gate, Report};
 
     let baseline = Report::<String>::read_json(std::fs::File::open("baseline.json")?)?;
     let comparison = report.compare(&baseline);
     println!("{report:#}\n\n{comparison}");
 
-    let errors = report.scorers().iter().any(|scorer| !scorer.errors().is_empty());
-    let worse = comparison.scorers().iter().any(|scorer| {
-        scorer.verdict() == Some(Verdict::Worse) || !scorer.uncompared_cases().is_empty()
-    });
-    if errors || worse {
-        return Err("the eval got worse or is incomplete".into());
-    }
+    // A timeout in 50 runs is fine, and so is a drop of up to 0.02 in any mean, but only if the
+    // comparison can show that it is no larger.
+    Gate::new().errors(0.02).margin(0.02).check(&comparison)?;
     Ok(())
 }
 ```
+
+Without a margin, the gate fails on a verdict of worse, which small evals rarely reach. With one,
+it fails unless the difference's interval stays above minus the margin, which small evals rarely
+manage either: pick the margin, then ask `cases_to_detect` how many cases it takes.
 
 After changing a rubric, score the baseline again with `Eval::rescore` before comparing. Otherwise
 part of the difference is the rubric's.
