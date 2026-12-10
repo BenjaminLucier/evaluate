@@ -300,7 +300,9 @@ impl Paired {
     /// How many cases were compared, and in how many groups if any share one.
     fn cases_text(&self) -> String {
         if self.grouping.shared() {
-            format!("{} in {} groups", self.cases, self.grouping.groups())
+            let groups = self.grouping.groups();
+            let noun = if groups == 1 { "group" } else { "groups" };
+            format!("{} in {groups} {noun}", self.cases)
         } else {
             self.cases.to_string()
         }

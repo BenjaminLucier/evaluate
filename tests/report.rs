@@ -585,6 +585,14 @@ fn groups_give_a_robust_standard_error_and_a_design_effect() {
 }
 
 #[test]
+fn one_shared_group_is_counted_in_the_singular() {
+    let report = grouped_in_pairs(&[(0.9, 0.7)]);
+    let summary = report.to_string();
+    let first = summary.lines().next().unwrap();
+    assert!(first.ends_with(", 2 cases in 1 group"), "{summary}");
+}
+
+#[test]
 fn a_group_of_one_case_changes_nothing() {
     let cases = [0.9, 0.2, 0.6]
         .iter()
