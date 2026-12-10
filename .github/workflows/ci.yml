@@ -127,6 +127,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --no-deps --all-features --locked
 
+  book:
+    name: Book
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4,mdbook-mermaid@0.17.1,mdbook-katex@0.10.0
+      - run: mdbook build docs
+
   semver:
     name: Semver checks
     runs-on: ubuntu-latest
@@ -191,7 +205,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [fmt, clippy, test, features, msrv, docs, semver, package, deny, zizmor]
+    needs: [fmt, clippy, test, features, msrv, docs, book, semver, package, deny, zizmor]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

@@ -10,9 +10,14 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/BenjaminLucier/evaluate"
 keywords = ["llm", "evals", "evaluation", "ai", "testing"]
 categories = ["development-tools::testing", "science"]
-# The package is the library, its tests, the README, the changelog and the licences.
+# The package is the library, its tests and examples, the README, the recipes, the changelog and
+# the licences. The book's sources stay in the repository.
 exclude = [
     "/.github",
+    "/docs/book.toml",
+    "/docs/mermaid-init.js",
+    "/docs/mermaid.min.js",
+    "/docs/src",
     "/CODE_OF_CONDUCT.md",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
@@ -43,6 +48,10 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-uti
 
 [[test]]
 name = "json"
+required-features = ["json"]
+
+[[example]]
+name = "saving"
 required-features = ["json"]
 
 [lints.rust]
