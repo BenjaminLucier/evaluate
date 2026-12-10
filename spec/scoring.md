@@ -65,7 +65,10 @@ pass.
 - A scorer decides whether it applies from the case alone. It can't skip an output it doesn't like.
 - An agent returns the tools it called as part of its output. `on` lets `ToolCalls` judge just the
   calls and the other scorers just the answer. A call is whatever type you make it, so whether the
-  arguments count is up to its `PartialEq`.
+  arguments count is up to its `PartialEq`. Comparing with an expected type of your own lets an
+  argument take any of several values, or none matter; the recipes show it. There is no matcher
+  type until users ask for one.
+- The state an agent left behind is checked like any output: the subject returns it.
 - A scorer reads the case's whole expected value, so a case can't hold an expected answer for
   `Contains` and expected calls for `ToolCalls` at once. Then a check calls `compare` with the part
   it needs.
