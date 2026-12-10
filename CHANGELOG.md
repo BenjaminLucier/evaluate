@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.16](https://github.com/BenjaminLucier/evaluate/compare/v0.0.15...v0.0.16) - 2026-12-10
+
+### Added
+
+- give graded scores a t interval and a standard error ([#32](https://github.com/BenjaminLucier/evaluate/pull/32))
+
+### Other
+
+- try the judge prompts on live Claude models ([#31](https://github.com/BenjaminLucier/evaluate/pull/31))
+
 ## [0.0.15](https://github.com/BenjaminLucier/evaluate/compare/v0.0.14...v0.0.15) - 2026-12-09
 
 ### Added
