@@ -195,6 +195,18 @@ fn within_an_absolute_tolerance_passes_close_numbers() {
 }
 
 #[test]
+fn within_rounds_the_distance_in_its_reason() {
+    assert_eq!(
+        within(Within::absolute(0.01), 2.7, 2.72),
+        Score::fail("2.7 is 0.02 away from 2.72")
+    );
+    assert_eq!(
+        within(Within::absolute(1e-9), 1.000_000_5, 1.0),
+        Score::fail("1.0000005 is 0.0000005 away from 1")
+    );
+}
+
+#[test]
 fn within_a_relative_tolerance_scales_with_the_expected_value() {
     assert!(within(Within::relative(0.05), 105.0, 100.0).passed());
     assert!(!within(Within::relative(0.05), 106.0, 100.0).passed());

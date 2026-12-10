@@ -180,7 +180,27 @@ where
         ready(Ok(if off <= tolerance {
             Score::pass()
         } else {
-            Score::fail(format!("{output} is {off} away from {expected}"))
+            Score::fail(format!("{output} is {} away from {expected}", rounded(off)))
         }))
+    }
+}
+
+/// `value` to six significant digits, without the trailing zeros: 0.02 rather than the
+/// 0.020000000000000018 that subtracting 2.72 from 2.7 gives.
+fn rounded(value: f64) -> String {
+    if value == 0.0 || !value.is_finite() {
+        return value.to_string();
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the logarithm of a finite f64 is within a few hundred"
+    )]
+    let magnitude = value.abs().log10().floor() as i32;
+    let decimals = usize::try_from((5 - magnitude).clamp(0, 17)).expect("clamped to 0..=17");
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
     }
 }
