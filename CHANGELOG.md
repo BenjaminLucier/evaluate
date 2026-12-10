@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.23](https://github.com/BenjaminLucier/evaluate/compare/v0.0.22...v0.0.23) - 2026-12-10
+
+### Added
+
+- score meaning with embeddings, cached per text ([#49](https://github.com/BenjaminLucier/evaluate/pull/49))
+
 ## [0.0.22](https://github.com/BenjaminLucier/evaluate/compare/v0.0.21...v0.0.22) - 2026-12-10
 
 ### Added
