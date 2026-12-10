@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.17](https://github.com/BenjaminLucier/evaluate/compare/v0.0.16...v0.0.17) - 2026-12-10
+
+### Added
+
+- show how large a change is, with its interval ([#35](https://github.com/BenjaminLucier/evaluate/pull/35))
+
 ## [0.0.16](https://github.com/BenjaminLucier/evaluate/compare/v0.0.15...v0.0.16) - 2026-12-10
 
 ### Added
