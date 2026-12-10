@@ -79,6 +79,7 @@ mod concurrent;
 mod context;
 mod error;
 mod eval;
+mod gate;
 #[cfg(feature = "json")]
 mod json;
 mod judge;
@@ -106,6 +107,7 @@ pub use compare::{Comparison, MetadataChange, MetricComparison, ScorerComparison
 pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;
+pub use gate::{Breach, Breaches, Gate};
 pub use judge::{Judge, Rubric};
 pub use jury::Jury;
 pub use lists::{Overlap, ToolCalls};

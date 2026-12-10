@@ -144,7 +144,9 @@ runs: 120 -> 120)
   worse: refund, delay, angry, thanks, lost, late
 ```
 
-The [recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete check for CI.
+For CI, a `Gate` fails on a drop, on errors over a budget and on cases that weren't compared. It
+can allow a drop up to a margin, if the comparison shows the drop is no larger. The
+[recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete check.
 
 Small evals miss real changes. `cases_to_detect` says how many cases it takes to notice a change of
 a given size, and `cases_for_margin` how many for a mean that precise. After a first run, the

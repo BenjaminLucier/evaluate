@@ -3,7 +3,7 @@ use std::fmt;
 
 use crate::metric::short;
 use crate::report::as_f64;
-use crate::{Outcome, Report, Score};
+use crate::{Outcome, Report, Score, ScorerReport};
 use crate::{sample_size, stats};
 
 /// How many times the permutation test reshuffles the scores.
@@ -20,30 +20,32 @@ impl<O> Report<O> {
     ///
     /// Scorers and metrics are matched by name and cases by id. Only cases that both reports have a
     /// score for are compared, and errors are left out. So an outage can hide a change: a check in
-    /// CI should look at the errors and the uncompared cases too.
+    /// CI should look at the errors and the uncompared cases too, as a [`Gate`](crate::Gate) does.
     ///
     /// ```
-    /// use evaluate::{Report, Verdict};
+    /// use evaluate::{Gate, Report};
     ///
     /// /// Whether everything was scored and compared, and nothing got worse.
     /// fn passes(report: &Report<String>, baseline: &Report<String>) -> bool {
-    ///     let comparison = report.compare(baseline);
-    ///     report.scorers().iter().all(|scorer| scorer.errors().is_empty())
-    ///         && comparison.scorers().iter().all(|scorer| {
-    ///             scorer.uncompared_cases().is_empty() && scorer.verdict() != Some(Verdict::Worse)
-    ///         })
+    ///     Gate::new().check(&report.compare(baseline)).is_ok()
     /// }
     /// ```
     pub fn compare<B>(&self, baseline: &Report<B>) -> Comparison {
         let (old, new) = (baseline.names(), self.names());
         let scorers = matched(&old.scorers, &new.scorers)
-            .map(|(name, before, after)| ScorerComparison {
-                name: name.clone(),
-                paired: Paired::new(
-                    &scores_by_case(baseline, before),
-                    &scores_by_case(self, after),
-                    ROUNDING,
-                ),
+            .map(|(name, before, after)| {
+                let report = after.map(|index| &self.scorers()[index]);
+                let errors = report.map_or(0, |scorer| scorer.errors().len());
+                ScorerComparison {
+                    name: name.clone(),
+                    paired: Paired::new(
+                        &scores_by_case(baseline, before),
+                        &scores_by_case(self, after),
+                        ROUNDING,
+                    ),
+                    errors,
+                    runs: errors + report.map_or(0, ScorerReport::n),
+                }
             })
             .collect();
         let metrics = matched(&old.metrics, &new.metrics)
@@ -185,6 +187,10 @@ pub enum Verdict {
 pub struct ScorerComparison {
     name: String,
     paired: Paired,
+    /// The report's runs of the scorer that ended in an error, over all its cases.
+    errors: usize,
+    /// The report's runs of the scorer that were scored or ended in an error.
+    runs: usize,
 }
 
 /// The values of a scorer or a metric before and after, case by case.
@@ -452,6 +458,18 @@ impl ScorerComparison {
         let mean = values().sum::<f64>() / n;
         let variance = values().map(|value| (value - mean).powi(2)).sum::<f64>() / n;
         sample_size::to_detect(variance * self.paired.design_effect(), change)
+    }
+
+    /// How many of the report's runs ended in an error for this scorer, over all its cases,
+    /// compared or not. Errors are left out of everything else here.
+    pub fn errors(&self) -> usize {
+        self.errors
+    }
+
+    /// How many of the report's runs the scorer applied to: the scored ones and the
+    /// [errors](Self::errors).
+    pub fn runs(&self) -> usize {
+        self.runs
     }
 
     /// The ids of the cases whose mean score went down, by any amount. Each may be chance.

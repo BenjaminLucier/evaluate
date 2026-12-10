@@ -9,7 +9,8 @@ Compare a report with an earlier one, and tell a real change from the usual vari
 ## How it works
 Scorers are matched by name and cases by id. Each scorer gets its mean before and after, the
 difference with a 95% confidence interval, a p-value, a verdict (better, worse or unclear), how many
-cases and runs that rests on, and the cases that went up, went down or couldn't be compared.
+cases and runs that rests on, how many of the report's runs ended in errors, and the cases that
+went up, went down or couldn't be compared. A [gate](gate.md) turns this into a pass or fail for CI.
 
 The p-value comes from a permutation test. If nothing changed, a case's old and new scores are
 interchangeable. So the test shuffles them within each case 10,000 times, and counts how often the
