@@ -82,6 +82,12 @@ pass.
   silent clean-up would make scores impossible to compare. The clean-up is a function you call, so
   it shows in the code.
 - Only ASCII punctuation goes, as in SQuAD's script, so "«sea»" keeps its quotes.
+- The scorer decides what passes, not the report. A new bar is a new scorer: `Eval::rescore` applies
+  it to saved outputs without running the subject again. Deciding afterwards, as some libraries do,
+  would let the bar move after the results are in.
+- A scorer returns one score. Judges that rate several things in one call would save calls, but it
+  would change the `Scorer` trait, so it waits for a breaking release and for users to ask. Until
+  then, one judge per criterion, or a check that reads a shared verdict.
 - Combining keeps each part's reason. Taking the product of the parts' scores, as some harnesses
   do, says that something failed but not what.
 - Combined parts aren't in the report on their own. To see each part's pass rate too, add them as
