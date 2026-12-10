@@ -163,6 +163,7 @@ scorer's results work it out from the real scores.
 |---|---|
 | **Scoring** | `ExactMatch`, `Contains`, `Within`, `Overlap`, `ValidJson`, `check` or your own |
 | **Text** | `Similarity`: the same words, token F1, ROUGE-L or Levenshtein distance |
+| **Meaning** | `Semantic`: cosine similarity of any model's embeddings, each text embedded once |
 | **Judging** | `Rubric` for one answer and `Pairwise` for two, with one model or a `Jury` |
 | **Agents and RAG** | `ToolCalls` for an agent's tools, `Retrieval` for hit rate, MRR and nDCG |
 | **Classifiers** | A confusion matrix with precision, recall and F1 for each class |

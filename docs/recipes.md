@@ -282,14 +282,45 @@ async fn test_judge(
 Printing the result shows where the judge went wrong:
 
 ```text
-polite against human: agreed on 47/50 (94.0%), kappa 0.805
-  passed 39/40 good and failed 8/10 bad
+polite against human: agreed on 47/50 (94.0%), kappa 0.805, Scott's pi 0.805
+  passed 39/40 good (95% CI 87-100%) and failed 8/10 bad (95% CI 49-94%)
+  Youden's J 0.775
   wrongly passed: refund, angry
   wrongly failed: late
 ```
 
 Don't go by the first percentage alone. When most answers are good, a judge that passes everything
 agrees with you most of the time and catches nothing. Include enough bad answers to tell.
+
+The same works for a `Semantic` threshold. Score the labelled report again with a few thresholds,
+each under its own name, and keep the one that agrees with your labels best:
+
+```rust
+use evaluate::{Case, Error, Eval, Report, Semantic, named};
+
+async fn thresholds(saved: Report<String>) -> Result<(), Error> {
+    // Your embedding model, and whether each saved answer means the same as its expected text.
+    let embed = async |_text: &str| Ok(vec![1.0_f32, 0.0]);
+    let cases = [Case::new("meeting", "When is the meeting?").with_expected("On Tuesday.")];
+    let labels = [("meeting", true)];
+
+    let not_called = async |_: &&str| Err(Error::subject("rescoring doesn't call this"));
+    let report = Eval::new(cases, not_called)
+        .check("human", |run| labels.contains(&(run.case.id.as_str(), true)))
+        .scorer(named("at_0.75", Semantic::new(&embed, 0.75)))
+        .scorer(named("at_0.85", Semantic::new(&embed, 0.85)))
+        .rescore(saved)
+        .await?;
+    for name in ["at_0.75", "at_0.85"] {
+        println!("{}", report.agreement("human", name).expect("both scorers exist"));
+    }
+    Ok(())
+}
+```
+
+The two share no cache, so each text is embedded once per threshold. To embed once in all, wrap
+the model in a cache of your own, or score with one `Semantic` and compare its values to each
+threshold in checks.
 
 # Which version is better?
 

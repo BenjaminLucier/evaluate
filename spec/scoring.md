@@ -1,8 +1,8 @@
 ---
 code: [src/score.rs, src/scorer.rs, src/scorers.rs, src/adapters.rs, src/context.rs, src/lists.rs,
-  src/valid_json.rs, src/text.rs, src/combine.rs, src/normalize.rs]
+  src/valid_json.rs, src/text.rs, src/combine.rs, src/normalize.rs, src/semantic.rs]
 tests: [tests/scorers.rs, tests/adapters.rs, tests/lists.rs, tests/json.rs, tests/text.rs,
-  tests/combine.rs, tests/normalize.rs]
+  tests/combine.rs, tests/normalize.rs, tests/semantic.rs]
 ---
 # Scoring
 
@@ -49,6 +49,13 @@ pass.
 - A scorer can say which cases it applies to, and `when` does that for an existing scorer. Runs of
   the other cases are skipped, also when the subject returned an error.
 - A scorer that can't reach a verdict returns an error. Other scorers still judge the output.
+- `Semantic` scores text by the cosine similarity of its embedding and the expected text's, from a
+  model you supply as an async function. The value is the similarity with anything below 0 counted
+  as 0, and it passes at the threshold it is given.
+- `Semantic` keeps every embedding it makes, by text, for as long as it lives, so each text is
+  embedded once across cases and trials. A failed embedding isn't kept.
+- Embeddings of different lengths, all zeros or with a value that isn't finite are an error, and
+  so is a model that returns none.
 - `ExactMatch` and `Contains` compare text as it is. The `normalize` functions lower the case,
   remove ASCII punctuation, remove the articles "a", "an" and "the" as whole words, and collapse
   spaces, each on its own. `squad` does all four in SQuAD's order and gives what its script gives.
@@ -78,6 +85,12 @@ pass.
 - Words are split at anything that isn't a letter or digit, so "don't" is "don" and "t". The
   word measures don't drop words like "the" or "a", which only make sense in English.
 - `Similarity` keeps the reason when a close text passes, so a report shows what differed.
+- `Semantic` has no default threshold, because cosine similarity depends on the model: with some,
+  unrelated sentences reach 0.7. Agreement with your own labels picks one; the recipes show how.
+- The cache has no limit. An eval holds one embedding per distinct text, which is small next to the
+  outputs it keeps anyway.
+- Two runs that need a text at the same moment can both ask the model for it. Waiting for the
+  first would need a runtime's tools, and costs at most one call per text per run in flight.
 - Exact match stays strict by default, because every benchmark normalises differently, and a
   silent clean-up would make scores impossible to compare. The clean-up is a function you call, so
   it shows in the code.

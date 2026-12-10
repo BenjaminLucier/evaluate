@@ -95,6 +95,7 @@ mod sample_size;
 mod score;
 mod scorer;
 mod scorers;
+mod semantic;
 mod stats;
 mod subject;
 mod text;
@@ -121,6 +122,7 @@ pub use retrieval::Retrieval;
 pub use sample_size::{cases_for_margin, cases_to_detect};
 pub use score::Score;
 pub use scorer::{Contains, ExactMatch, Scorer, Within};
+pub use semantic::{Embed, Semantic, cosine};
 pub use subject::Subject;
 pub use text::Similarity;
 #[cfg(feature = "json")]
