@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.21](https://github.com/BenjaminLucier/evaluate/compare/v0.0.20...v0.0.21) - 2026-12-10
+
+### Added
+
+- add opt-in text normalisation, with SQuAD's clean-up ([#44](https://github.com/BenjaminLucier/evaluate/pull/44))
+
+### Other
+
+- recipes for tool arguments that can vary and for final-state checks ([#43](https://github.com/BenjaminLucier/evaluate/pull/43))
+
 ## [0.0.20](https://github.com/BenjaminLucier/evaluate/compare/v0.0.19...v0.0.20) - 2026-12-10
 
 ### Added
