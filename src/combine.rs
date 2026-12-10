@@ -19,7 +19,7 @@ use crate::{Case, Context, Error, Score, Scorer};
 ///     body: String,
 /// }
 ///
-/// let cases = [Case::new("refund", "Tell the customer about the refund.").with_expected("refund")];
+/// let cases = [Case::new("refund", "Tell them about the refund.").with_expected("refund")];
 /// // Stands in for a model.
 /// let writer = async |_: &&str| {
 ///     Ok(Email {

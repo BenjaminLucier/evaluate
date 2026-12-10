@@ -93,6 +93,9 @@ async fn searches_first() -> Result<Report<Reply>, Error> {
 }
 ```
 
+The recipes show how to let a call's arguments vary, and how to check the state an agent left
+behind instead of the calls it made.
+
 ## A model as judge
 
 A `Rubric` asks a model whether an output meets a criterion. The judge is any async function from

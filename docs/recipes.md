@@ -99,6 +99,129 @@ let eval = Eval::new(cases, subject).check("checks", |run| {
 A `Rubric` in the same eval would show the judge that list as the reference answer. Turn that off
 with `Rubric::without_expected`.
 
+# Tool calls whose arguments can vary
+
+`ToolCalls` compares calls with `==`, so the expected type decides what counts as a match. Make it
+a type of its own and say which arguments matter and which values are fine.
+
+```rust
+use evaluate::{Case, Eval, ToolCalls, on};
+
+/// A call the agent made.
+#[derive(Debug)]
+struct Call {
+    tool: String,
+    city: String,
+    days: u32,
+}
+
+/// What an argument has to be.
+#[derive(Debug)]
+enum Arg<T: 'static> {
+    Is(T),
+    OneOf(&'static [T]),
+    Any,
+}
+
+/// The call a case expects: the tool, and only the arguments that matter.
+#[derive(Debug)]
+struct Expected {
+    tool: &'static str,
+    city: Arg<&'static str>,
+    days: Arg<u32>,
+}
+
+impl PartialEq<Expected> for Call {
+    fn eq(&self, expected: &Expected) -> bool {
+        let city = match &expected.city {
+            Arg::Is(city) => self.city.eq_ignore_ascii_case(city),
+            Arg::OneOf(cities) => cities.iter().any(|city| self.city.eq_ignore_ascii_case(city)),
+            Arg::Any => true,
+        };
+        let days = match &expected.days {
+            Arg::Is(days) => self.days == *days,
+            Arg::OneOf(days) => days.contains(&self.days),
+            Arg::Any => true,
+        };
+        self.tool == expected.tool && city && days
+    }
+}
+
+struct Reply {
+    text: String,
+    calls: Vec<Call>,
+}
+
+let cases = [Case::new("weather", "Will it rain in Paris this week?").with_expected(vec![
+    Expected { tool: "forecast", city: Arg::Is("paris"), days: Arg::OneOf(&[5, 7]) },
+])];
+// Stands in for an agent.
+let agent = async |_: &&str| {
+    Ok(Reply {
+        text: String::from("No rain this week."),
+        calls: vec![Call { tool: "forecast".into(), city: "Paris".into(), days: 7 }],
+    })
+};
+
+let eval = Eval::new(cases, agent).scorer(on(|reply: &Reply| &reply.calls, ToolCalls::includes()));
+```
+
+A failure prints both sides with `Debug`, so the reason shows what was allowed. This is how
+benchmarks such as BFCL list the values each argument may take, and how tau2-bench compares only
+some arguments. To check a call's result too, put it in `Call`.
+
+# Checking what an agent changed
+
+An agent can reach the right end in more ways than a list of calls allows. Check where it ended up
+instead: give each run fresh state, have the subject return the state with the reply, and compare
+the state with what the case expects.
+
+```rust
+use std::sync::Mutex;
+
+use evaluate::{Case, Eval, ExactMatch, named, on};
+
+#[derive(Debug, Clone, PartialEq)]
+struct Booking {
+    guest: String,
+    night: u32,
+}
+
+/// What the agent's tools read and write. Each run gets its own.
+#[derive(Default)]
+struct Hotel {
+    bookings: Mutex<Vec<Booking>>,
+}
+
+struct Outcome {
+    reply: String,
+    bookings: Vec<Booking>,
+}
+
+async fn agent(_request: &str, hotel: &Hotel) -> Result<String, evaluate::Error> {
+    // Your agent, with tools that change `hotel`.
+    hotel.bookings.lock().unwrap().push(Booking { guest: "Ada".into(), night: 12 });
+    Ok(String::from("Booked for the 12th."))
+}
+
+let cases = [Case::new("book", "Book Ada in for the night of the 12th.")
+    .with_expected(vec![Booking { guest: "Ada".into(), night: 12 }])];
+let subject = async |request: &&str| {
+    let hotel = Hotel::default();
+    let reply = agent(request, &hotel).await?;
+    let bookings = hotel.bookings.into_inner().unwrap();
+    Ok(Outcome { reply, bookings })
+};
+
+let eval = Eval::new(cases, subject)
+    .scorer(named("final_state", on(|outcome: &Outcome| &outcome.bookings, ExactMatch)))
+    .check("replied", |run| !run.output.reply.is_empty());
+```
+
+Starting from fresh state keeps trials and cases apart, and the comparison doesn't care which
+tools got there. To require the state and the calls together, with a reason that says which one
+failed, combine the two scorers with `all_of`.
+
 # Is the judge any good?
 
 Take a saved report with one trial, label its answers yourself, and score it again with the judge
