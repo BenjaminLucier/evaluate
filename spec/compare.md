@@ -1,5 +1,5 @@
 ---
-code: [src/compare.rs]
+code: [src/compare.rs, src/stats.rs]
 tests: [tests/compare.rs]
 ---
 # Comparing with a baseline
@@ -7,13 +7,15 @@ tests: [tests/compare.rs]
 Compare a report with an earlier one, and tell a real change from the usual variation.
 
 ## How it works
-Scorers are matched by name and cases by id. Each scorer gets its mean before and after, a p-value,
-a verdict (better, worse or unclear), how many cases and runs that rests on, and the
-cases that went up, went down or couldn't be compared.
+Scorers are matched by name and cases by id. Each scorer gets its mean before and after, the
+difference with a 95% confidence interval, a p-value, a verdict (better, worse or unclear), how many
+cases and runs that rests on, and the cases that went up, went down or couldn't be compared.
 
 The p-value comes from a permutation test. If nothing changed, a case's old and new scores are
 interchangeable. So the test shuffles them within each case 10,000 times, and counts how often the
-mean moves at least as far as it really did.
+mean moves at least as far as it really did. When every compared case has one score of 0 or 1 in
+each report, shuffling can only swap a case's two scores, and the p-value is worked out exactly with
+the sign test.
 
 Metrics are compared the same way, but go higher or lower instead of better or worse.
 
@@ -21,6 +23,11 @@ Metrics are compared the same way, but go higher or lower instead of better or w
 - A case is compared when both reports have at least one score for it. Errors are left out.
 - Every compared case weighs the same, however many of its trials were scored.
 - A change is better or worse when its p-value is below 0.05. Anything else is unclear.
+- The difference is the report's mean less the baseline's, over the compared cases.
+- Its interval is a paired t interval on each case's change. The changes' variance has one more
+  case's worth of the widest spread the difference allows (one minus its square) mixed in. It never
+  goes outside -1 to 1.
+- Metrics get no difference interval, since their values have no bounds.
 - The same two reports always give the same p-value.
 - A case that the scorer applies to in either report, but that isn't scored in both, is listed as
   not compared.
@@ -33,7 +40,14 @@ Metrics are compared the same way, but go higher or lower instead of better or w
 - Higher is bad for a cost and good for a speed, so a metric gets no verdict.
 - Unclear doesn't mean unchanged. If every score drops from 1 to 0, it still takes 6 cases with one
   trial, or 1 case with 4 trials, to be sure.
-- The test asks whether the subject changed on these cases, not how it would do on others.
+- The test asks whether the subject changed on these cases, not how it would do on others. The
+  difference's interval is about others. So when a few cases drop hard and the rest don't move, the
+  verdict can be worse while the interval still reaches 0.
+- Without the added spread, the interval held the true change only 83% of the time with 5 cases,
+  and had no width when every case moved alike. With it, at least 95% from 5 to 50 cases in
+  simulation (`research_notes/Prior art spike/`).
+- The sign test gives the value the shuffles aim at, without their noise or their floor of 1 in
+  10,001.
 - Shuffling stays within a case, so a mix of easy and hard cases doesn't drown out a small change.
 - Up to 1 in 20 verdicts is a false alarm when nothing changed. There is no correction for having
   many scorers.

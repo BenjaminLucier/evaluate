@@ -138,8 +138,9 @@ fn got_worse(report: &Report<String>, baseline: &Report<String>) -> bool {
 
 ```text
 metadata prompt: v1 -> v2
-polite: mean 1.000 -> 0.900, worse (p = 0.0001, cases: 40, runs: 120 -> 120)
-  worse: refund, delay, angry, thanks
+polite: mean 1.000 -> 0.850 (-0.150, 95% CI -0.275 to -0.025), worse (p = 0.0001, cases: 40,
+runs: 120 -> 120)
+  worse: refund, delay, angry, thanks, lost, late
 ```
 
 The [recipes](https://docs.rs/evaluate/latest/evaluate/recipes/) have a complete check for CI.
