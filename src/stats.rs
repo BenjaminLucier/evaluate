@@ -114,3 +114,15 @@ impl Grouping {
         correction * squares / n.powi(2) + widest / (groups * n)
     }
 }
+
+/// The Wilson score interval for a share of `successes` out of `n`, at 95%, or `None` without any.
+pub(crate) fn wilson(successes: usize, n: usize) -> Option<(f64, f64)> {
+    if n == 0 {
+        return None;
+    }
+    let (n, p) = (as_f64(n), as_f64(successes) / as_f64(n));
+    let z2 = Z_975.powi(2);
+    let centre = (p + z2 / (2.0 * n)) / (1.0 + z2 / n);
+    let half = Z_975 * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt() / (1.0 + z2 / n);
+    Some(((centre - half).max(0.0), (centre + half).min(1.0)))
+}
