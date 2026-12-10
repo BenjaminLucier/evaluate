@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/BenjaminLucier/evaluate/compare/v0.0.18...v0.0.19) - 2026-12-10
+
+### Added
+
+- add a gate that decides whether a comparison passes CI ([#39](https://github.com/BenjaminLucier/evaluate/pull/39))
+
 ## [0.0.18](https://github.com/BenjaminLucier/evaluate/compare/v0.0.17...v0.0.18) - 2026-12-10
 
 ### Added
