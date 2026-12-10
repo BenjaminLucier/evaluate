@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.22](https://github.com/BenjaminLucier/evaluate/compare/v0.0.21...v0.0.22) - 2026-12-10
+
+### Added
+
+- calibrate judges in agreement and correct their pass rates ([#46](https://github.com/BenjaminLucier/evaluate/pull/46))
+
 ## [0.0.21](https://github.com/BenjaminLucier/evaluate/compare/v0.0.20...v0.0.21) - 2026-12-10
 
 ### Added
