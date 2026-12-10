@@ -20,7 +20,7 @@ const POWER: f64 = 0.841_621;
 /// ```
 pub fn cases_for_margin(margin: f64) -> Option<usize> {
     // No values from 0 to 1 spread out more than half zeros and half ones.
-    for_margin(0.25, margin)
+    for_margin(0.25, margin, 4)
 }
 
 /// How many cases a comparison with a baseline needs to call a change of `change` in a mean
@@ -40,14 +40,14 @@ pub fn cases_to_detect(change: f64) -> Option<usize> {
     to_detect(0.5, change)
 }
 
-/// The cases needed for `margin`, when the case means vary this much.
-pub(crate) fn for_margin(variance: f64, margin: f64) -> Option<usize> {
+/// The cases needed for `margin`, when the case means vary this much and the interval adds
+/// `added` scores of its own.
+pub(crate) fn for_margin(variance: f64, margin: f64, added: usize) -> Option<usize> {
     if !in_range(margin) {
         return None;
     }
     let cases = count((CONFIDENCE / margin).powi(2) * variance);
-    // The interval adds four scores of its own.
-    Some(cases.saturating_sub(4).max(1))
+    Some(cases.saturating_sub(added).max(1))
 }
 
 /// The cases needed to find `change`, when the change from case to case varies this much.

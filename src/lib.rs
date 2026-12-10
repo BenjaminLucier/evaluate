@@ -92,6 +92,7 @@ mod sample_size;
 mod score;
 mod scorer;
 mod scorers;
+mod stats;
 mod subject;
 mod text;
 #[cfg(feature = "json")]

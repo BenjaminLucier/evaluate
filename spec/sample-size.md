@@ -19,7 +19,7 @@ from case to case.
 ## Rules
 - Margins and changes are above 0 and at most 1. Anything else, NaN included, has no answer.
 - The answer is the total number of cases, at least 1, each with as many trials as the first run.
-- From a first run, the spread includes the two perfect scores and two zeros the interval adds.
+- From a first run, the spread is the one the interval uses, with whatever it adds.
 - From a first comparison, the spread includes a case that went from 0 to 1 and one that went from
   1 to 0.
 - A report or comparison with nothing scored or compared has no answer.
