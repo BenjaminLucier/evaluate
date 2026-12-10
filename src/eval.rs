@@ -441,6 +441,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             names: Arc::clone(names),
             case_id: case.id.clone(),
             tags: case.tags.clone(),
+            group: case.group.clone(),
             trial,
             duration,
             output,

@@ -18,6 +18,8 @@ struct SavedCase<I, E> {
     expected: Option<E>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    group: Option<String>,
 }
 
 /// The format of saved reports and runs. Goes up when an older `read_json` couldn't read a newer
@@ -58,6 +60,9 @@ struct SavedRun<S, O> {
     case_id: S,
     #[serde(default = "Vec::new")]
     tags: Vec<S>,
+    // Reports from before 0.0.18 have no groups.
+    #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    group: Option<S>,
     trial: usize,
     duration: Duration,
     output: SavedOutput<S, O>,
@@ -91,7 +96,7 @@ enum SavedOutcome<S> {
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 impl<I: DeserializeOwned, E: DeserializeOwned> Case<I, E> {
     /// Reads cases from JSONL: one JSON object per line, with an `id`, an `input` and optionally
-    /// `expected` and `tags`. Blank lines are skipped.
+    /// `expected`, `tags` and `group`. Blank lines are skipped.
     ///
     /// Reads everything before parsing, so a [`File`](std::fs::File) needs no buffering.
     ///
@@ -126,6 +131,7 @@ impl<I: DeserializeOwned, E: DeserializeOwned> Case<I, E> {
                     input: case.input,
                     expected: case.expected,
                     tags: case.tags,
+                    group: case.group,
                 })
             })
             .collect()
@@ -273,6 +279,10 @@ fn check_version(what: &str, saved: &SavedVersion) -> Result<(), String> {
     ))
 }
 
+fn none<S>() -> Option<S> {
+    None
+}
+
 fn texts(texts: &[String]) -> Vec<&str> {
     texts.iter().map(String::as_str).collect()
 }
@@ -281,6 +291,7 @@ fn save_run<O>(run: &Run<O>) -> SavedRun<&str, &O> {
     SavedRun {
         case_id: run.case_id(),
         tags: texts(run.tags()),
+        group: run.group(),
         trial: run.trial(),
         duration: run.duration(),
         output: match run.output() {
@@ -326,6 +337,7 @@ fn load_run<O>(run: SavedRun<String, O>, names: &Arc<Names>) -> Result<Run<O>, E
         names: Arc::clone(names),
         case_id: run.case_id,
         tags: run.tags,
+        group: run.group,
         trial: run.trial,
         duration: run.duration,
         output: match run.output {

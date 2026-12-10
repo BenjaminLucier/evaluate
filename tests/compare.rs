@@ -32,10 +32,27 @@ fn report(cases: &[(&str, &[f64])]) -> Report<f64> {
 }
 
 fn report_by(scorer: &'static str, cases: &[(&str, &[f64])]) -> Report<f64> {
+    report_with(scorer, cases, |_| None)
+}
+
+/// A report whose cases are grouped by the first letter of their id.
+fn grouped(cases: &[(&str, &[f64])]) -> Report<f64> {
+    report_with("graded", cases, |id| id.get(..1))
+}
+
+fn report_with(
+    scorer: &'static str,
+    cases: &[(&str, &[f64])],
+    group: impl Fn(&str) -> Option<&str>,
+) -> Report<f64> {
     let trials = cases.iter().map(|(_, scores)| scores.len()).max();
-    let cases = cases
-        .iter()
-        .map(|(id, scores)| Case::<_>::new(*id, RefCell::new(scores.iter().copied().collect())));
+    let cases = cases.iter().map(|(id, scores)| {
+        let case = Case::<_>::new(*id, RefCell::new(scores.iter().copied().collect()));
+        match group(id) {
+            Some(group) => case.with_group(group),
+            None => case,
+        }
+    });
     let subject = async |scores: &RefCell<VecDeque<f64>>| {
         let score = scores.borrow_mut().pop_front();
         score.ok_or_else(|| Error::subject("timed out"))
@@ -397,4 +414,50 @@ fn thousands_of_cases_do_not_break_the_exact_test() {
     let p = comparison.p_value().unwrap();
     assert!((0.0..1e-100).contains(&p), "{p}");
     assert_eq!(comparison.verdict(), Some(Verdict::Worse));
+}
+
+#[test]
+fn cases_that_share_a_group_count_once_in_the_test() {
+    // Six cases drop from 1 to 0, two in each of three groups. Of the 8 ways to flip the groups'
+    // changes, 2 move the mean as far; unrelated, it would take 2 of 64.
+    let ids = ["a1", "a2", "b1", "b2", "c1", "c2"];
+    let before: Vec<_> = ids.iter().map(|id| (*id, &[1.0][..])).collect();
+    let after: Vec<_> = ids.iter().map(|id| (*id, &[0.0][..])).collect();
+    let together = grouped(&after).compare(&grouped(&before)).scorers()[0].clone();
+    assert!((together.p_value().unwrap() - 0.25).abs() < 1e-12);
+    assert_eq!(together.verdict(), Some(Verdict::Unclear));
+    assert_eq!(together.groups(), 3);
+    let apart = compare(&before, &after);
+    assert!((apart.p_value().unwrap() - 2.0 / 64.0).abs() < 1e-12);
+    assert_eq!(apart.verdict(), Some(Verdict::Worse));
+}
+
+#[test]
+fn the_difference_interval_counts_each_group_once() {
+    // Changes -1, -1 | 0, 0 | 0, 0 | -0.5, 0, with a mean of -0.3125. The groups' deviations total
+    // -1.375, 0.625, 0.625 and 0.125: their squares sum to 2.672, times 4/3 over 64 is 0.05566.
+    // Plus (1 - 0.3125^2) / (4 * 8) is 0.08419, and t(3) = 3.182 times its square root is 0.923.
+    let before: Vec<_> = ["a1", "a2", "b1", "b2", "c1", "c2", "d1", "d2"]
+        .iter()
+        .map(|id| (*id, &[1.0][..]))
+        .collect();
+    let mut after = before.clone();
+    after[0].1 = &[0.0];
+    after[1].1 = &[0.0];
+    after[6].1 = &[0.5];
+    let comparison = grouped(&after).compare(&grouped(&before));
+    let scorer = &comparison.scorers()[0];
+    let (low, high) = scorer.difference_interval().unwrap();
+    assert!(
+        (low + 1.0).abs() < 1e-12 && (high - 0.611).abs() < 5e-4,
+        "{low} {high}"
+    );
+    // Flipping the two groups that changed: 2 of 4 ways move it as far.
+    assert!((scorer.p_value().unwrap() - 0.5).abs() < 1e-12);
+    assert!(
+        comparison
+            .to_string()
+            .contains("(p = 0.5000, cases: 8 in 4 groups, runs: 8 -> 8)"),
+        "{comparison}"
+    );
 }

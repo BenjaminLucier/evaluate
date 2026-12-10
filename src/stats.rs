@@ -1,5 +1,7 @@
 //! Small pieces of statistics the reports share, with no dependency.
 
+use crate::report::as_f64;
+
 /// How far the mean of normally distributed values lies from the true one in 95% of samples, in
 /// standard errors.
 pub(crate) const Z_975: f64 = 1.959_963_984_540_054;
@@ -15,7 +17,7 @@ pub(crate) fn t_975(df: usize) -> f64 {
     match df {
         0 => SMALL[0],
         1..=10 => SMALL[df - 1],
-        _ => cornish_fisher(crate::report::as_f64(df)),
+        _ => cornish_fisher(as_f64(df)),
     }
 }
 
@@ -41,10 +43,74 @@ pub(crate) fn sample_variance(values: &[f64]) -> f64 {
     }
     let mean = mean(values);
     let squares: f64 = values.iter().map(|value| (value - mean).powi(2)).sum();
-    squares / crate::report::as_f64(values.len() - 1)
+    squares / as_f64(values.len() - 1)
 }
 
 /// The mean of `values`, which must not be empty.
 pub(crate) fn mean(values: &[f64]) -> f64 {
-    values.iter().sum::<f64>() / crate::report::as_f64(values.len())
+    values.iter().sum::<f64>() / as_f64(values.len())
+}
+
+/// Which group each of a list of values is in, numbered from 0. A value without a group is in one
+/// of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Grouping {
+    of: Vec<usize>,
+    groups: usize,
+}
+
+impl Grouping {
+    pub(crate) fn new<'a>(keys: impl IntoIterator<Item = Option<&'a str>>) -> Self {
+        let mut named = std::collections::HashMap::new();
+        let mut grouping = Self::default();
+        for key in keys {
+            let next = grouping.groups;
+            let group = match key {
+                Some(key) => *named.entry(key).or_insert(next),
+                None => next,
+            };
+            if group == next {
+                grouping.groups += 1;
+            }
+            grouping.of.push(group);
+        }
+        grouping
+    }
+
+    /// How many groups there are.
+    pub(crate) fn groups(&self) -> usize {
+        self.groups
+    }
+
+    /// Whether any two values share a group.
+    pub(crate) fn shared(&self) -> bool {
+        self.groups < self.of.len()
+    }
+
+    /// Each group's sum of `values`.
+    pub(crate) fn sums(&self, values: &[f64]) -> Vec<f64> {
+        let mut sums = vec![0.0; self.groups];
+        for (value, &group) in values.iter().zip(&self.of) {
+            sums[group] += value;
+        }
+        sums
+    }
+
+    /// The variance of the mean of `values`, counting each group as one unit: the cluster-robust
+    /// estimate, with the C/(C-1) correction for C groups. Mixed into it is one value's worth of
+    /// `widest`, the most that values with this mean could vary, so that a few groups that agree
+    /// don't leave no doubt.
+    pub(crate) fn variance_of_mean(&self, values: &[f64], widest: f64) -> f64 {
+        let n = as_f64(values.len());
+        let mean = mean(values);
+        let deviations: Vec<_> = values.iter().map(|value| value - mean).collect();
+        let squares: f64 = self.sums(&deviations).iter().map(|sum| sum.powi(2)).sum();
+        let groups = as_f64(self.groups);
+        let correction = if self.groups > 1 {
+            groups / (groups - 1.0)
+        } else {
+            1.0
+        };
+        correction * squares / n.powi(2) + widest / (groups * n)
+    }
 }

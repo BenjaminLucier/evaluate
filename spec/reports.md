@@ -16,8 +16,9 @@ reason when the scorer gave one. Printing a report shows the numbers and the ids
 cases and the cases with errors.
 
 A mean comes with a 95% confidence interval: where it would be with many more cases like these,
-and its plain standard error. A report can be narrowed down to the cases with one tag, and printing
-it shows each tag's mean.
+and its plain standard error. Cases that tend to pass or fail together, such as questions about one
+document, can share a group, and then each group counts once. A report can be narrowed down to the
+cases with one tag, and printing it shows each tag's mean.
 
 With several trials, a scorer also has its flaky cases, and how likely k trials of a case are to all
 pass (pass^k) or to pass at least once (pass@k).
@@ -49,6 +50,14 @@ the lowest and the highest.
   of the widest spread the mean allows (mean times one minus the mean) mixed in.
 - The standard error is the sample spread of the case means over the square root of their number,
   with nothing added. It needs two cases.
+- When any two cases share a group, the interval is a t interval with C - 1 degrees of freedom for
+  C groups, whatever the scores. Its variance is the cluster-robust one: each group's total
+  deviation from the mean, squared and summed, times C/(C-1), over the square of the number of
+  cases. One case's worth of the widest spread is mixed in, as above.
+- With groups, the standard error is the cluster-robust one, with nothing added, and needs two
+  groups. The design effect is its square over the plain one's, and printing shows it with the
+  number of groups. A case without a group is a group of its own, so groups of one change nothing.
+- With groups, the number of cases for a margin assumes more groups of the same sizes.
 - Metrics leave out runs without a value: the closure returned none, NaN or infinity, or the subject
   failed. Two metrics can't share a name.
 - If nothing was scored, there is no mean, no interval and no pass rate.
@@ -69,7 +78,13 @@ the lowest and the highest.
   in every setting simulated, from 3 to 50 cases (`research_notes/Prior art spike/`).
 - The interval is about other cases, the comparison with a baseline about the same ones. So two
   intervals can overlap when the comparison finds a real change.
-- Trials of a case aren't separate evidence about other cases, so the interval counts cases.
+- Trials of a case aren't separate evidence about other cases, so the interval counts cases. For the
+  same reason, cases in a group count as one: in simulations where cases in a group tended to agree,
+  an interval that ignored the groups held the true mean only 64% to 94% of the time. Counting
+  groups, it held it 94% to 99.9% of the time from 4 to 30 groups. Without the added spread it fell
+  to 90% with 4 groups; a whole group's worth instead was up to twice as wide as needed
+  (`research_notes/Prior art spike/group-coverage.py`).
+- Plus four has no version for groups, so grouped pass/fail scores get the t interval too.
 - What a failed run cost isn't counted, because the subject returned no output to read it from.
 - A high mean can hide an unreliable subject. One that passes 90% of the time gets through 8 trials
   in a row only 43% of the time.
