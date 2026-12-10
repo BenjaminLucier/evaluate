@@ -3,8 +3,8 @@ use std::fmt;
 
 use crate::metric::short;
 use crate::report::as_f64;
-use crate::sample_size;
 use crate::{Outcome, Report, Score};
+use crate::{sample_size, stats};
 
 /// How many times the permutation test reshuffles the scores.
 const SHUFFLES: usize = 10_000;
@@ -314,12 +314,48 @@ impl ScorerComparison {
     ///
     /// This is a permutation test. If nothing changed, a case's old and new scores are
     /// interchangeable, so it shuffles them within each case 10,000 times and counts. The same two
-    /// reports always give the same value.
+    /// reports always give the same value. When every compared case has one score of 0 or 1 in
+    /// each report, the shuffles can only swap a case's two scores, so it is worked out exactly
+    /// instead, as the sign test.
     ///
     /// It can only be small with enough runs. If every score goes from 1 to 0, it takes 6 cases
     /// with one trial, or 1 case with 4 trials, to get below 0.05.
     pub fn p_value(&self) -> Option<f64> {
         self.paired.change.map(|change| change.p_value)
+    }
+
+    /// How far the mean moved: the report's mean less the baseline's, from -1 to 1, or `None` if no
+    /// case was compared. It is also the mean of each compared case's own change.
+    pub fn difference(&self) -> Option<f64> {
+        self.paired
+            .change
+            .map(|change| change.after - change.before)
+    }
+
+    /// A 95% confidence interval for the [`difference`](Self::difference), as its low and high
+    /// end, or `None` if no case was compared. It says how large the change would be over many
+    /// more cases like these, so it shows whether a change is big enough to matter.
+    ///
+    /// It is a paired Student's t interval on each case's change, with one more case's worth of the
+    /// widest spread the difference allows mixed in, so that a few cases that all moved alike don't
+    /// leave no doubt. It never goes outside -1 to 1.
+    ///
+    /// The [`verdict`](Self::verdict) is about these cases and this interval about others, so the
+    /// two can disagree: when a few cases drop hard and the rest don't move, the verdict can be
+    /// sure while the interval still reaches 0.
+    pub fn difference_interval(&self) -> Option<(f64, f64)> {
+        let differences = &self.paired.differences;
+        if differences.is_empty() {
+            return None;
+        }
+        let cases = differences.len();
+        let mean = stats::mean(differences);
+        // No differences from -1 to 1 with this mean spread out more than this.
+        let widest = 1.0 - mean.powi(2);
+        let spread = stats::sample_variance(differences) * as_f64(cases - 1);
+        let variance = (spread + widest) / as_f64(cases);
+        let margin = stats::t_975(cases - 1) * (variance / as_f64(cases)).sqrt();
+        Some(((mean - margin).max(-1.0), (mean + margin).min(1.0)))
     }
 
     /// Whether the scorer's mean really changed: [`Verdict::Unclear`] unless the
@@ -397,11 +433,16 @@ impl fmt::Display for ScorerComparison {
             Verdict::Worse => "worse",
             Verdict::Unclear => "could be chance",
         };
+        let (low, high) = self.difference_interval().unwrap_or_default();
         write!(
             f,
-            "{}: mean {before:.3} -> {after:.3}, {verdict} \
-             (p = {p_value:.4}, cases: {}, runs: {} -> {})",
-            self.name, self.paired.cases, self.paired.baseline_n, self.paired.n
+            "{}: mean {before:.3} -> {after:.3} ({:+.3}, 95% CI {low:+.3} to {high:+.3}), \
+             {verdict} (p = {p_value:.4}, cases: {}, runs: {} -> {})",
+            self.name,
+            after - before,
+            self.paired.cases,
+            self.paired.baseline_n,
+            self.paired.n
         )?;
         for (label, ids) in [
             ("worse", &self.paired.lower),
@@ -597,6 +638,9 @@ fn values_by_case<O>(report: &Report<O>, metric: Option<usize>) -> ByCase<'_> {
 /// A two-sided permutation test on the mean change per case, shuffling within each case. Each pair
 /// is a case's scores before and after.
 fn p_value(pairs: &[(&[f64], &[f64])], rounding: f64) -> f64 {
+    if let Some(p) = sign_test(pairs) {
+        return p;
+    }
     let observed: f64 = pairs
         .iter()
         .map(|(before, after)| mean(after) - mean(before))
@@ -623,6 +667,41 @@ fn p_value(pairs: &[(&[f64], &[f64])], rounding: f64) -> f64 {
     }
     // The real arrangement counts as one of the shuffles, so this is never 0.
     as_f64(as_large + 1) / as_f64(SHUFFLES + 1)
+}
+
+/// The exact two-sided sign test, when every case has one score of 0 or 1 on each side. Shuffling
+/// can then only swap a case's two scores, so the permutation test is this, without the noise.
+/// `None` for any other scores.
+fn sign_test(pairs: &[(&[f64], &[f64])]) -> Option<f64> {
+    #[expect(
+        clippy::float_cmp,
+        reason = "a score of exactly 0 or 1 is what is asked"
+    )]
+    let pass_or_fail = |scores: &[f64]| scores.len() == 1 && (scores[0] == 0.0 || scores[0] == 1.0);
+    if !pairs
+        .iter()
+        .all(|(before, after)| pass_or_fail(before) && pass_or_fail(after))
+    {
+        return None;
+    }
+    let up = pairs
+        .iter()
+        .filter(|(before, after)| after[0] > before[0])
+        .count();
+    let down = pairs
+        .iter()
+        .filter(|(before, after)| after[0] < before[0])
+        .count();
+    let moved = up + down;
+    // Twice the chance of at most this few moves the rarer way, in fair coin tosses. In logs, so
+    // that thousands of cases don't underflow.
+    let mut log_term = -as_f64(moved) * std::f64::consts::LN_2;
+    let mut tail = log_term.exp();
+    for j in 1..=up.min(down) {
+        log_term += (as_f64(moved - j + 1) / as_f64(j)).ln();
+        tail += log_term.exp();
+    }
+    Some((2.0 * tail).min(1.0))
 }
 
 /// A case's scores from both reports. Debug builds run evals too, so `shuffle` does little work:

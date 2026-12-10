@@ -212,12 +212,14 @@ fn the_summary_shows_the_means_the_verdict_and_the_cases() {
     );
     assert_eq!(
         comparison.to_string(),
-        "graded: mean 0.667 -> 0.667, could be chance (p = 1.0000, cases: 3, runs: 3 -> 3)\n  \
+        "graded: mean 0.667 -> 0.667 (+0.000, 95% CI -1.000 to +1.000), could be chance \
+         (p = 1.0000, cases: 3, runs: 3 -> 3)\n  \
          worse: a\n  better: b\n  not compared: e, d"
     );
     let worse = collapse(1, 5).to_string();
     assert!(
-        worse.starts_with("graded: mean 1.000 -> 0.000, worse (p = 0.00"),
+        worse.starts_with("graded: mean 1.000 -> 0.000 (-1.000, 95% CI -1.000 to ")
+            && worse.contains("), worse (p = 0.00"),
         "{worse}"
     );
 }
@@ -325,4 +327,74 @@ fn a_metric_that_only_one_report_has_is_listed() {
                 .ends_with("\ncost: nothing to compare")
         );
     }
+}
+
+#[test]
+fn the_difference_comes_with_an_interval_over_cases() {
+    // Two of ten cases drop from 1 to 0. The changes have a mean of -0.2 and a variance of 0.178;
+    // with one case's worth of 1 - 0.2^2 mixed in, t(9) = 2.262 times 0.16 either side.
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let before: Vec<_> = ids.iter().map(|id| (*id, &[1.0][..])).collect();
+    let mut after = before.clone();
+    after[0].1 = &[0.0];
+    after[1].1 = &[0.0];
+    let comparison = compare(&before, &after);
+    assert!((comparison.difference().unwrap() + 0.2).abs() < 1e-12);
+    let (low, high) = comparison.difference_interval().unwrap();
+    assert!(
+        (low + 0.562).abs() < 5e-4 && (high - 0.162).abs() < 5e-4,
+        "{low} {high}"
+    );
+}
+
+#[test]
+fn a_few_cases_that_moved_alike_still_leave_doubt_about_others() {
+    // Each change is -0.5: t(2) = 4.303 times the square root of 0.75 / 3 / 3, cut off at -1.
+    let comparison = compare(
+        &[("a", &[0.75]), ("b", &[0.75]), ("c", &[0.75])],
+        &[("a", &[0.25]), ("b", &[0.25]), ("c", &[0.25])],
+    );
+    let (low, high) = comparison.difference_interval().unwrap();
+    assert!(
+        (low + 1.0).abs() < 1e-12 && (high - 0.742).abs() < 5e-4,
+        "{low} {high}"
+    );
+}
+
+#[test]
+fn single_pass_or_fail_runs_get_the_exact_sign_test() {
+    // 8 cases went up and 2 down: twice the chance of 2 or fewer heads in 10 tosses, 56/512.
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let before: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            (
+                *id,
+                if i < 8 || i == 10 {
+                    &[0.0][..]
+                } else {
+                    &[1.0][..]
+                },
+            )
+        })
+        .collect();
+    let after: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (*id, if i < 8 { &[1.0][..] } else { &[0.0][..] }))
+        .collect();
+    let p = compare(&before, &after).p_value().unwrap();
+    assert!((p - 56.0 / 512.0).abs() < 1e-12, "{p}");
+}
+
+#[test]
+fn thousands_of_cases_do_not_break_the_exact_test() {
+    let ids: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
+    let before: Vec<_> = ids.iter().map(|id| (id.as_str(), &[1.0][..])).collect();
+    let after: Vec<_> = ids.iter().map(|id| (id.as_str(), &[0.0][..])).collect();
+    let comparison = compare(&before, &after);
+    let p = comparison.p_value().unwrap();
+    assert!((0.0..1e-100).contains(&p), "{p}");
+    assert_eq!(comparison.verdict(), Some(Verdict::Worse));
 }
