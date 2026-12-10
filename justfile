@@ -11,6 +11,11 @@ check: lint test
     cargo publish --dry-run --locked --allow-dirty
     cargo deny --locked check
     zizmor .github/workflows
+    mdbook build docs
+
+# Preview the book, rebuilding as it changes.
+book:
+    mdbook serve docs --open
 
 # Format the code.
 fmt:

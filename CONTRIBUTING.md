@@ -16,7 +16,9 @@ You need Rust 1.85 or newer. `cargo test --all-features` builds and tests everyt
 
 With [just](https://just.systems/), `just check` runs the checks below, apart from the semver check.
 It needs [cargo-nextest](https://nexte.st/), [cargo-hack](https://github.com/taiki-e/cargo-hack),
-[cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [zizmor](https://docs.zizmor.sh/).
+[cargo-deny](https://embarkstudios.github.io/cargo-deny/), [zizmor](https://docs.zizmor.sh/) and,
+for the book, [mdBook](https://rust-lang.github.io/mdBook/) with its mermaid and KaTeX
+preprocessors.
 
 ## Checks
 
@@ -32,6 +34,7 @@ RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-featu
 cargo semver-checks check-release
 cargo publish --dry-run --locked
 cargo deny --locked check
+mdbook build docs
 ```
 
 Tests run on Linux, macOS and Windows. zizmor checks `.github/workflows/`.
@@ -41,6 +44,8 @@ Tests run on Linux, macOS and Windows. zizmor checks `.github/workflows/`.
 - [`spec/`](spec/README.md) says how each feature behaves. A change in behaviour changes its page in
   the same PR.
 - Tests live in `tests/` and use only the public API.
+- The book is in `docs/src`, and its examples are the programs in `examples/`. Each output it shows
+  is what its example prints; `just book` previews it.
 
 ## Commit messages and PR titles
 
