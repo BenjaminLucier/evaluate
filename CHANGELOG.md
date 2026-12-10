@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/BenjaminLucier/evaluate/compare/v0.0.17...v0.0.18) - 2026-12-10
+
+### Added
+
+- count cases that share a group once ([#37](https://github.com/BenjaminLucier/evaluate/pull/37))
+
 ## [0.0.17](https://github.com/BenjaminLucier/evaluate/compare/v0.0.16...v0.0.17) - 2026-12-10
 
 ### Added
