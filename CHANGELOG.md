@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.20](https://github.com/BenjaminLucier/evaluate/compare/v0.0.19...v0.0.20) - 2026-12-10
+
+### Added
+
+- combine scorers with all_of and at_least ([#41](https://github.com/BenjaminLucier/evaluate/pull/41))
+
 ## [0.0.19](https://github.com/BenjaminLucier/evaluate/compare/v0.0.18...v0.0.19) - 2026-12-10
 
 ### Added
