@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.24](https://github.com/BenjaminLucier/evaluate/compare/v0.0.23...v0.0.24) - 2026-12-10
+
+### Fixed
+
+- tidy two printed messages ([#51](https://github.com/BenjaminLucier/evaluate/pull/51))
+
 ## [0.0.23](https://github.com/BenjaminLucier/evaluate/compare/v0.0.22...v0.0.23) - 2026-12-10
 
 ### Added
