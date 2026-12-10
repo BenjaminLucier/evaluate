@@ -626,7 +626,9 @@ impl fmt::Display for ScorerReport {
             _ => f.write_str("nothing scored")?,
         }
         if self.grouping().shared() {
-            write!(f, ", {} cases in {} groups", self.cases(), self.groups())?;
+            let groups = self.groups();
+            let noun = if groups == 1 { "group" } else { "groups" };
+            write!(f, ", {} cases in {groups} {noun}", self.cases())?;
             if let Some(effect) = self.design_effect() {
                 write!(f, " (design effect {effect:.2})")?;
             }
