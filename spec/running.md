@@ -7,8 +7,9 @@ tests: [tests/report.rs, tests/concurrency.rs]
 Run the thing you're testing, the subject, on a list of cases.
 
 ## How it works
-A case has an id, an input, an optional expected value and tags. The subject turns an input into an
-output or an error. It can be an async closure, an async function or a type of your own.
+A case has an id, an input, an optional expected value, tags and an optional group. The subject
+turns an input into an output or an error. It can be an async closure, an async function or a type
+of your own.
 
 ## Rules
 - Each case runs once unless the eval sets a number of trials.

@@ -38,15 +38,19 @@ impl<I, E> Scorer<I, String, E> for Third {
     }
 }
 
-/// A report with metadata, tags, metrics, passes, fails with and without a reason, a scorer's
-/// error, a subject's error and skipped runs.
+/// A report with metadata, tags, groups, metrics, passes, fails with and without a reason, a
+/// scorer's error, a subject's error and skipped runs.
 fn report() -> Report<String> {
     let subject = async |input: &&str| match *input {
         "down" => Err(Error::subject("timed out")),
         input => Ok(String::from(input)),
     };
     let cases = ["Paris", "It's \"Paris\",\nnon?", "unscorable", "down"]
-        .map(|input| Case::new(input, input).with_expected("Paris").with_tag("x"));
+        .map(|input| Case::new(input, input).with_expected("Paris").with_tag("x"))
+        .map(|case| match case.input {
+            "unscorable" | "down" => case,
+            _ => case.with_group("paris"),
+        });
     let eval = Eval::new(cases, subject)
         .scorer(ExactMatch)
         .scorer(when(|case: &Case<&str, &str>| case.id != "down", Contains))
@@ -60,7 +64,7 @@ fn report() -> Report<String> {
 #[test]
 fn cases_are_read_in_order_and_blank_lines_are_skipped() {
     let jsonl = r#"
-{"id": "a", "input": "one", "expected": "1", "tags": ["x", "y"]}
+{"id": "a", "input": "one", "expected": "1", "tags": ["x", "y"], "group": "g"}
 
 {"id": "b", "input": "two"}
 {"id": "c", "input": "three", "expected": null}"#;
@@ -72,7 +76,8 @@ fn cases_are_read_in_order_and_blank_lines_are_skipped() {
             Case::new("a", text("one"))
                 .with_expected(text("1"))
                 .with_tag("x")
-                .with_tag("y"),
+                .with_tag("y")
+                .with_group("g"),
             Case::new("b", text("two")),
             Case::new("c", text("three")),
         ]
@@ -220,6 +225,7 @@ fn logged_runs_read_back_and_make_the_same_report() {
                 run.case_id().to_owned(),
                 run.trial(),
                 run.tags().to_vec(),
+                run.group().map(str::to_owned),
                 output,
                 outcomes,
             )

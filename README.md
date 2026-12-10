@@ -59,7 +59,8 @@ short: mean 1.000 (95% CI 0.289-1.000), passed 6/6 (100.0%)
 ```
 
 Print it with `{report:#}` to see why each run failed. The interval is wide because two cases say
-little about the next one.
+little about the next one. Cases that pass or fail together, such as questions about one document,
+can share a group with `with_group`, and then each group counts once.
 
 ## Agents
 
@@ -161,6 +162,7 @@ scorer's results work it out from the real scores.
 | **Choosing what to score** | `on` for part of the output, `when` for some of the cases |
 | **Running** | Trials, a concurrency limit and a callback for progress |
 | **Results** | Every run, with means by tag, reasons for failures and metrics such as cost |
+| **Statistics** | Intervals, the size of a change, and groups of related cases counted once |
 | **Planning** | How many cases for a margin of error, or to notice a change |
 | **Reliability** | Flaky cases, and how often all (pass^k) or any (pass@k) of k trials pass |
 | **Saving money** | `resume` an interrupted eval, or `rescore` saved outputs with a new rubric |

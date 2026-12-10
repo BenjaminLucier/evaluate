@@ -524,3 +524,91 @@ fn the_standard_error_is_the_plain_spread_of_the_case_means() {
     assert!((error - 0.3005).abs() < 5e-5, "{error}");
     assert_eq!(graded(&[0.6]).scorers()[0].standard_error(), None);
 }
+
+/// One case per value, each pair of values in a group of its own.
+fn grouped_in_pairs(pairs: &[(f64, f64)]) -> Report<f64> {
+    let cases = pairs.iter().enumerate().flat_map(|(i, (first, second))| {
+        [(0, first), (1, second)].map(|(j, value)| {
+            Case::<f64>::new(format!("case-{i}-{j}"), *value).with_group(format!("group-{i}"))
+        })
+    });
+    block_on(Eval::new(cases, Echo).scorer(Graded).run()).unwrap()
+}
+
+const AGREEING_PAIRS: [(f64, f64); 6] = [
+    (0.9, 0.8),
+    (0.7, 0.6),
+    (0.8, 0.9),
+    (0.4, 0.5),
+    (0.6, 0.6),
+    (0.7, 0.8),
+];
+
+#[test]
+fn cases_that_share_a_group_count_once_in_the_interval() {
+    // Mean 0.692. Group totals of deviations 0.217, -0.083, 0.317, -0.483, -0.183, 0.217: their
+    // squares sum to 0.4083, times 6/5 over 144 is 0.003403. Plus 0.692 * 0.308 / (6 * 12) is
+    // 0.006364 in all, and t(5) = 2.571 times its square root is 0.2156.
+    let report = grouped_in_pairs(&AGREEING_PAIRS);
+    let graded = &report.scorers()[0];
+    let interval = graded.interval().unwrap();
+    assert!(close(interval, (0.476, 0.907)), "{interval:?}");
+    assert_eq!(graded.groups(), 6);
+    let (low, high) = interval;
+
+    let values: Vec<_> = AGREEING_PAIRS.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    let (unrelated_low, unrelated_high) = graded_interval(&values);
+    assert!(high - low > 1.5 * (unrelated_high - unrelated_low));
+}
+
+fn graded_interval(values: &[f64]) -> (f64, f64) {
+    graded(values).scorers()[0].interval().unwrap()
+}
+
+#[test]
+fn groups_give_a_robust_standard_error_and_a_design_effect() {
+    // The square root of 0.003403, and that over the plain variance of the mean, 0.001705.
+    let report = grouped_in_pairs(&AGREEING_PAIRS);
+    let graded = &report.scorers()[0];
+    let error = graded.standard_error().unwrap();
+    assert!((error - 0.0638).abs() < 5e-4, "{error}");
+    let effect = graded.design_effect().unwrap();
+    assert!((effect - 1.996).abs() < 5e-4, "{effect}");
+    let summary = report.to_string();
+    assert!(
+        summary.starts_with(
+            "graded: mean 0.692 (95% CI 0.476-0.907), passed 11/12 (91.7%), \
+             12 cases in 6 groups (design effect 2.00)"
+        ),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_group_of_one_case_changes_nothing() {
+    let cases = [0.9, 0.2, 0.6]
+        .iter()
+        .enumerate()
+        .map(|(i, value)| Case::<f64>::new(format!("case-{i}"), *value).with_group(i.to_string()));
+    let report = block_on(Eval::new(cases, Echo).scorer(Graded).run()).unwrap();
+    let alone = graded(&[0.9, 0.2, 0.6]);
+    assert_eq!(
+        report.scorers()[0].interval(),
+        alone.scorers()[0].interval()
+    );
+    assert_eq!(report.scorers()[0].design_effect(), None);
+    assert_eq!(report.to_string(), alone.to_string());
+}
+
+#[test]
+fn a_single_group_leaves_the_mean_wide_open() {
+    let cases = [0.9, 0.8, 0.85]
+        .iter()
+        .enumerate()
+        .map(|(i, value)| Case::<f64>::new(format!("case-{i}"), *value).with_group("one"));
+    let report = block_on(Eval::new(cases, Echo).scorer(Graded).run()).unwrap();
+    let graded = &report.scorers()[0];
+    assert_eq!(graded.interval(), Some((0.0, 1.0)));
+    assert_eq!(graded.standard_error(), None);
+    assert_eq!(graded.design_effect(), None);
+}

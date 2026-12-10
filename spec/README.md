@@ -10,7 +10,8 @@ Evaluation harness for LLM applications and agents.
 - [Judging with a model](judging.md): rubrics, judges, juries and how a verdict is read
 - [Side-by-side judging](pairwise.md): which of two answers is better, asked in both orders
 - [Retrieval](retrieval.md): hit rate, recall, reciprocal rank and nDCG of a ranking
-- [Reports](reports.md): the mean, its interval, results by tag, metrics and the failing cases
+- [Reports](reports.md): the mean, its interval, groups of related cases, results by tag, metrics
+  and the failing cases
 - [Resuming](resuming.md): continue an interrupted eval, or retry its errors
 - [Scoring again](rescoring.md): other scorers on the outputs of an earlier report
 - [Agreement](agreement.md): test a judge against your own labels

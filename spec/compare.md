@@ -28,6 +28,12 @@ Metrics are compared the same way, but go higher or lower instead of better or w
   case's worth of the widest spread the difference allows (one minus its square) mixed in. It never
   goes outside -1 to 1.
 - Metrics get no difference interval, since their values have no bounds.
+- When any two compared cases share a group, the test flips the sign of each group's total change
+  instead of shuffling within cases: every way for up to 16 groups that changed, 10,000 times at
+  random above that. The difference interval counts groups as the report's interval does, and the
+  number of cases for a change is scaled up by the design effect. The summary gives the number of
+  groups.
+- A case's group is taken from the report, or from the baseline if the report has none for it.
 - The same two reports always give the same p-value.
 - A case that the scorer applies to in either report, but that isn't scored in both, is listed as
   not compared.
@@ -49,6 +55,9 @@ Metrics are compared the same way, but go higher or lower instead of better or w
 - The sign test gives the value the shuffles aim at, without their noise or their floor of 1 in
   10,001.
 - Shuffling stays within a case, so a mix of easy and hard cases doesn't drown out a small change.
+- Cases in a group were often made together, like the turns of one conversation, so a change in one
+  says little about the next. Counting them apart would call chance a change: six cases in three
+  groups that all drop are worse at p = 0.03 apart, but only p = 0.25 as groups.
 - Up to 1 in 20 verdicts is a false alarm when nothing changed. There is no correction for having
   many scorers.
 - Nothing notices when a case keeps its id but its input changes. Noting a dataset version in the

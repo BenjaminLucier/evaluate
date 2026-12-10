@@ -196,6 +196,8 @@ struct Paired {
     change: Option<Change>,
     /// Each compared case's mean after, less its mean before.
     differences: Vec<f64>,
+    /// The compared cases' groups.
+    grouping: stats::Grouping,
     lower: Vec<String>,
     higher: Vec<String>,
     uncompared: Vec<String>,
@@ -237,13 +239,16 @@ impl Paired {
             n: 0,
             change: None,
             differences: Vec::new(),
+            grouping: stats::Grouping::default(),
             lower: Vec::new(),
             higher: Vec::new(),
             uncompared: Vec::new(),
         };
         let mut pairs = Vec::new();
-        for (id, after) in &after.cases {
-            let before = before.get(id);
+        let mut groups = Vec::new();
+        for (id, scores) in &after.cases {
+            let group = after.group(id).or_else(|| before.group(id));
+            let (before, after) = (before.get(id), scores);
             if before.is_empty() || after.is_empty() {
                 comparison.uncompared.push((*id).to_owned());
                 continue;
@@ -255,6 +260,7 @@ impl Paired {
                 comparison.higher.push((*id).to_owned());
             }
             comparison.differences.push(difference);
+            groups.push(group);
             comparison.cases += 1;
             comparison.baseline_n += before.len();
             comparison.n += after.len();
@@ -265,15 +271,44 @@ impl Paired {
             .uncompared
             .extend(gone.map(|(id, _)| (*id).to_owned()));
 
+        comparison.grouping = stats::Grouping::new(groups);
+
         if !pairs.is_empty() {
             let count = as_f64(pairs.len());
+            let p_value = if comparison.grouping.shared() {
+                sign_flip(&comparison.grouping.sums(&comparison.differences), rounding)
+            } else {
+                p_value(&pairs, rounding)
+            };
             comparison.change = Some(Change {
                 before: pairs.iter().map(|(before, _)| mean(before)).sum::<f64>() / count,
                 after: pairs.iter().map(|(_, after)| mean(after)).sum::<f64>() / count,
-                p_value: p_value(&pairs, rounding),
+                p_value,
             });
         }
         comparison
+    }
+}
+
+impl Paired {
+    /// How many cases were compared, and in how many groups if any share one.
+    fn cases_text(&self) -> String {
+        if self.grouping.shared() {
+            format!("{} in {} groups", self.cases, self.grouping.groups())
+        } else {
+            self.cases.to_string()
+        }
+    }
+
+    /// How many times larger the groups make the variance of the mean change, or 1 without
+    /// groups or variation.
+    fn design_effect(&self) -> f64 {
+        let differences = &self.differences;
+        let unrelated = stats::sample_variance(differences) / as_f64(differences.len().max(1));
+        if !self.grouping.shared() || unrelated <= 0.0 {
+            return 1.0;
+        }
+        (self.grouping.variance_of_mean(differences, 0.0) / unrelated).max(1.0)
     }
 }
 
@@ -286,6 +321,12 @@ impl ScorerComparison {
     /// How many cases were compared.
     pub fn cases(&self) -> usize {
         self.paired.cases
+    }
+
+    /// How many [groups](crate::Case::group) the compared cases are in, counting each case
+    /// without one as a group of its own.
+    pub fn groups(&self) -> usize {
+        self.paired.grouping.groups()
     }
 
     /// How many scored runs of the compared cases the baseline has.
@@ -318,6 +359,10 @@ impl ScorerComparison {
     /// each report, the shuffles can only swap a case's two scores, so it is worked out exactly
     /// instead, as the sign test.
     ///
+    /// When some cases share a [group](crate::Case::group), the group is what moves together: the
+    /// test flips the sign of each group's total change instead, every way when there are up to 16
+    /// groups that changed and 10,000 times at random otherwise.
+    ///
     /// It can only be small with enough runs. If every score goes from 1 to 0, it takes 6 cases
     /// with one trial, or 1 case with 4 trials, to get below 0.05.
     pub fn p_value(&self) -> Option<f64> {
@@ -338,7 +383,9 @@ impl ScorerComparison {
     ///
     /// It is a paired Student's t interval on each case's change, with one more case's worth of the
     /// widest spread the difference allows mixed in, so that a few cases that all moved alike don't
-    /// leave no doubt. It never goes outside -1 to 1.
+    /// leave no doubt. It never goes outside -1 to 1. When some cases share a
+    /// [group](crate::Case::group), it counts each group as one unit, as
+    /// [`ScorerReport::interval`](crate::ScorerReport::interval) does.
     ///
     /// The [`verdict`](Self::verdict) is about these cases and this interval about others, so the
     /// two can disagree: when a few cases drop hard and the rest don't move, the verdict can be
@@ -352,9 +399,15 @@ impl ScorerComparison {
         let mean = stats::mean(differences);
         // No differences from -1 to 1 with this mean spread out more than this.
         let widest = 1.0 - mean.powi(2);
-        let spread = stats::sample_variance(differences) * as_f64(cases - 1);
-        let variance = (spread + widest) / as_f64(cases);
-        let margin = stats::t_975(cases - 1) * (variance / as_f64(cases)).sqrt();
+        let grouping = &self.paired.grouping;
+        let margin = if grouping.shared() {
+            let of_mean = grouping.variance_of_mean(differences, widest);
+            stats::t_975(grouping.groups() - 1) * of_mean.sqrt()
+        } else {
+            let spread = stats::sample_variance(differences) * as_f64(cases - 1);
+            let variance = (spread + widest) / as_f64(cases);
+            stats::t_975(cases - 1) * (variance / as_f64(cases)).sqrt()
+        };
         Some(((mean - margin).max(-1.0), (mean + margin).min(1.0)))
     }
 
@@ -373,7 +426,8 @@ impl ScorerComparison {
     ///
     /// It goes by how much the scores moved from case to case here, with a case that went from 0
     /// to 1 and one that went from 1 to 0 added, so that a first comparison where nothing moved
-    /// doesn't promise too much. A first comparison of 20 or 30 cases makes it worth trusting.
+    /// doesn't promise too much. A first comparison of 20 or 30 cases makes it worth trusting. With
+    /// [groups](crate::Case::group), it is for cases in groups like these, and so is larger.
     /// Before any comparison, [`cases_to_detect`](crate::cases_to_detect) gives a number that
     /// holds whatever the scores.
     ///
@@ -397,7 +451,7 @@ impl ScorerComparison {
         let n = as_f64(differences.len() + 2);
         let mean = values().sum::<f64>() / n;
         let variance = values().map(|value| (value - mean).powi(2)).sum::<f64>() / n;
-        sample_size::to_detect(variance, change)
+        sample_size::to_detect(variance * self.paired.design_effect(), change)
     }
 
     /// The ids of the cases whose mean score went down, by any amount. Each may be chance.
@@ -440,7 +494,7 @@ impl fmt::Display for ScorerComparison {
              {verdict} (p = {p_value:.4}, cases: {}, runs: {} -> {})",
             self.name,
             after - before,
-            self.paired.cases,
+            self.paired.cases_text(),
             self.paired.baseline_n,
             self.paired.n
         )?;
@@ -502,6 +556,12 @@ impl MetricComparison {
     /// How many cases were compared: the ones with a value in both reports.
     pub fn cases(&self) -> usize {
         self.paired.cases
+    }
+
+    /// How many [groups](crate::Case::group) the compared cases are in, counting each case
+    /// without one as a group of its own.
+    pub fn groups(&self) -> usize {
+        self.paired.grouping.groups()
     }
 
     /// How many runs of the compared cases have a value in the baseline.
@@ -572,7 +632,9 @@ impl fmt::Display for MetricComparison {
         write!(
             f,
             ", {trend} (p = {p_value:.4}, cases: {}, runs: {} -> {})",
-            self.paired.cases, self.paired.baseline_n, self.paired.n
+            self.paired.cases_text(),
+            self.paired.baseline_n,
+            self.paired.n
         )?;
         if !self.paired.uncompared.is_empty() {
             write!(f, "\n  not compared: {}", self.paired.uncompared.join(", "))?;
@@ -586,16 +648,24 @@ impl fmt::Display for MetricComparison {
 struct ByCase<'a> {
     cases: Vec<(&'a str, Vec<f64>)>,
     index: HashMap<&'a str, usize>,
+    groups: HashMap<&'a str, &'a str>,
 }
 
 impl<'a> ByCase<'a> {
     /// Adds the case if it isn't there yet, and its value if there is one.
-    fn add(&mut self, id: &'a str, value: Option<f64>) {
+    fn add(&mut self, id: &'a str, group: Option<&'a str>, value: Option<f64>) {
+        if let Some(group) = group {
+            self.groups.insert(id, group);
+        }
         let index = *self.index.entry(id).or_insert_with(|| {
             self.cases.push((id, Vec::new()));
             self.cases.len() - 1
         });
         self.cases[index].1.extend(value);
+    }
+
+    fn group(&self, id: &str) -> Option<&'a str> {
+        self.groups.get(id).copied()
     }
 
     fn has(&self, id: &str) -> bool {
@@ -615,7 +685,11 @@ fn scores_by_case<O>(report: &Report<O>, scorer: Option<usize>) -> ByCase<'_> {
         for run in report.runs() {
             let outcome = &run.outcomes()[scorer];
             if *outcome != Outcome::Skipped {
-                by_case.add(run.case_id(), outcome.score().map(Score::value));
+                by_case.add(
+                    run.case_id(),
+                    run.group(),
+                    outcome.score().map(Score::value),
+                );
             }
         }
     }
@@ -628,7 +702,7 @@ fn values_by_case<O>(report: &Report<O>, metric: Option<usize>) -> ByCase<'_> {
     if let Some(metric) = metric {
         for run in report.runs() {
             if let Some(value) = run.metrics()[metric] {
-                by_case.add(run.case_id(), Some(value));
+                by_case.add(run.case_id(), run.group(), Some(value));
             }
         }
     }
@@ -666,6 +740,46 @@ fn p_value(pairs: &[(&[f64], &[f64])], rounding: f64) -> f64 {
         }
     }
     // The real arrangement counts as one of the shuffles, so this is never 0.
+    as_f64(as_large + 1) / as_f64(SHUFFLES + 1)
+}
+
+/// A two-sided test that flips the sign of each group's total change: every way when few groups
+/// changed, and at random otherwise.
+fn sign_flip(sums: &[f64], rounding: f64) -> f64 {
+    /// Up to this many groups that changed, every way of flipping them is counted.
+    const EXACT: usize = 16;
+    let at_least = sums.iter().sum::<f64>().abs() - rounding;
+    // Flipping a group that didn't change changes nothing.
+    let moved: Vec<_> = sums
+        .iter()
+        .copied()
+        .filter(|sum| sum.abs() > rounding)
+        .collect();
+    let flipped = |signs: &mut dyn FnMut() -> bool| -> f64 {
+        moved
+            .iter()
+            .map(|sum| if signs() { -sum } else { *sum })
+            .sum()
+    };
+    if moved.len() <= EXACT {
+        let ways = 1_u32 << moved.len();
+        let as_large = (0..ways)
+            .filter(|&way| {
+                let mut bit = 0;
+                let total = flipped(&mut || {
+                    bit += 1;
+                    way >> (bit - 1) & 1 == 1
+                });
+                total.abs() >= at_least
+            })
+            .count();
+        return as_f64(as_large) / f64::from(ways);
+    }
+    let mut random = Random(0);
+    let as_large = (0..SHUFFLES)
+        .filter(|_| flipped(&mut || random.next() & 1 == 1).abs() >= at_least)
+        .count();
+    // The real signs count as one of the draws, so this is never 0.
     as_f64(as_large + 1) / as_f64(SHUFFLES + 1)
 }
 

@@ -25,16 +25,22 @@ pub struct Case<I, E = ()> {
     /// Labels for grouping cases. The report has results [by tag](crate::Report::tagged), and
     /// [`when`](crate::when) can use them to choose which cases a scorer applies to.
     pub tags: Vec<String>,
+    /// Cases that tend to pass or fail together share a group: questions about one document, turns
+    /// of one conversation, rewordings of one task. The report's interval and the comparison's test
+    /// then count each group once instead of each case, since such cases tell less than as many
+    /// unrelated ones. `None` is a group of its own.
+    pub group: Option<String>,
 }
 
 impl<I, E> Case<I, E> {
-    /// A case with no expected value and no tags.
+    /// A case with no expected value, no tags and no group.
     pub fn new(id: impl Into<String>, input: I) -> Self {
         Self {
             id: id.into(),
             input,
             expected: None,
             tags: Vec::new(),
+            group: None,
         }
     }
 
@@ -42,6 +48,13 @@ impl<I, E> Case<I, E> {
     #[must_use]
     pub fn with_expected(mut self, expected: E) -> Self {
         self.expected = Some(expected);
+        self
+    }
+
+    /// Puts the case in a [group](Self::group) with other cases.
+    #[must_use]
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
         self
     }
 

@@ -155,6 +155,7 @@ pub struct Run<O> {
     pub(crate) names: Arc<Names>,
     pub(crate) case_id: String,
     pub(crate) tags: Vec<String>,
+    pub(crate) group: Option<String>,
     pub(crate) trial: usize,
     pub(crate) duration: Duration,
     pub(crate) output: Result<O, String>,
@@ -171,6 +172,11 @@ impl<O> Run<O> {
     /// The case's tags.
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    /// The case's [group](crate::Case::group), if it has one.
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
     }
 
     /// Which trial of the case this was, counting from 1.
@@ -210,6 +216,7 @@ impl<O> Run<O> {
             names: Arc::clone(&self.names),
             case_id: self.case_id.clone(),
             tags: self.tags.clone(),
+            group: self.group.clone(),
             trial: self.trial,
             duration: self.duration,
             output: self.output.as_ref().map_err(String::clone),
@@ -260,6 +267,7 @@ pub struct ScorerReport {
 #[derive(Debug, Clone, PartialEq)]
 struct CaseTotal {
     id: String,
+    group: Option<String>,
     n: usize,
     passed: usize,
     total: f64,
@@ -307,6 +315,7 @@ impl ScorerReport {
             }
             _ => self.cases.push(CaseTotal {
                 id: run.case_id.clone(),
+                group: run.group.clone(),
                 n: 1,
                 passed: usize::from(score.passed()),
                 total: score.value(),
@@ -368,6 +377,11 @@ impl ScorerReport {
     /// two zeros are added, so a few cases that all pass don't leave no doubt at all. Otherwise it
     /// is a Student's t interval on the case means, with one more case's worth of the widest spread
     /// a mean like this allows mixed in, so cases that happen to agree don't make it too narrow.
+    ///
+    /// When some cases share a [group](crate::Case::group), it counts each group as one unit
+    /// instead, whatever the scores: a t interval with a degree of freedom per group, on the
+    /// cluster-robust variance, with the same case's worth of spread mixed in. Ten groups of five
+    /// cases can then give a far wider interval than fifty unrelated cases would.
     pub fn interval(&self) -> Option<(f64, f64)> {
         let spread = self.spread()?;
         let margin = spread.multiplier * (spread.variance / as_f64(spread.values)).sqrt();
@@ -383,9 +397,41 @@ impl ScorerReport {
     /// This is the plain figure other tools report beside a mean, with nothing added. The
     /// [`interval`](Self::interval) is not the mean give or take twice this, because it guards
     /// against few cases and against cases that all agree.
+    ///
+    /// When some cases share a [group](crate::Case::group), it is the cluster-robust standard
+    /// error instead, with the C/(C-1) correction for C groups, and `None` with fewer than two
+    /// groups.
     pub fn standard_error(&self) -> Option<f64> {
         let means: Vec<_> = self.case_means().collect();
+        let grouping = self.grouping();
+        if grouping.shared() {
+            return (grouping.groups() >= 2).then(|| grouping.variance_of_mean(&means, 0.0).sqrt());
+        }
         (means.len() >= 2).then(|| (stats::sample_variance(&means) / as_f64(means.len())).sqrt())
+    }
+
+    /// How many [groups](crate::Case::group) the scored cases are in, counting each case without
+    /// one as a group of its own.
+    pub fn groups(&self) -> usize {
+        self.grouping().groups()
+    }
+
+    /// How many times larger the groups make the variance of the mean than it would be if every
+    /// case were unrelated: 1 when groups don't matter, and up to the size of a group when its
+    /// cases always agree. `None` unless some cases share a group, there are at least two groups
+    /// and the case means vary.
+    ///
+    /// Divide the number of cases by it for how many unrelated cases the eval is worth.
+    pub fn design_effect(&self) -> Option<f64> {
+        let grouping = self.grouping();
+        let means: Vec<_> = self.case_means().collect();
+        let unrelated = stats::sample_variance(&means) / as_f64(means.len());
+        (grouping.shared() && grouping.groups() >= 2 && unrelated > 0.0)
+            .then(|| grouping.variance_of_mean(&means, 0.0) / unrelated)
+    }
+
+    fn grouping(&self) -> stats::Grouping {
+        stats::Grouping::new(self.cases.iter().map(|case| case.group.as_deref()))
     }
 
     /// What the interval is worked out from, or `None` if nothing was scored.
@@ -393,6 +439,20 @@ impl ScorerReport {
         let mut means: Vec<_> = self.case_means().collect();
         if means.is_empty() {
             return None;
+        }
+        let grouping = self.grouping();
+        if grouping.shared() {
+            let mean = stats::mean(&means);
+            let cases = means.len();
+            let of_mean = grouping.variance_of_mean(&means, mean * (1.0 - mean));
+            // Spread over the cases, so that the sample size for a margin keeps the groups' sizes.
+            return Some(Spread {
+                mean,
+                variance: of_mean * as_f64(cases),
+                values: cases,
+                multiplier: stats::t_975(grouping.groups() - 1),
+                added: 0,
+            });
         }
         #[expect(
             clippy::float_cmp,
@@ -430,7 +490,8 @@ impl ScorerReport {
     /// unless `margin` is above 0 and at most 1.
     ///
     /// It goes by how much the case means vary here, so a first run of 20 or 30 cases makes it
-    /// worth trusting. Before any run, [`cases_for_margin`](crate::cases_for_margin) gives a number
+    /// worth trusting. With [groups](crate::Case::group), it is for more groups of the same size.
+    /// Before any run, [`cases_for_margin`](crate::cases_for_margin) gives a number
     /// that holds whatever the scores.
     ///
     /// ```
@@ -563,6 +624,12 @@ impl fmt::Display for ScorerReport {
             )?,
             _ if self.errors.is_empty() && self.skipped == 0 => f.write_str("nothing ran")?,
             _ => f.write_str("nothing scored")?,
+        }
+        if self.grouping().shared() {
+            write!(f, ", {} cases in {} groups", self.cases(), self.groups())?;
+            if let Some(effect) = self.design_effect() {
+                write!(f, " (design effect {effect:.2})")?;
+            }
         }
         match self.errors.len() {
             0 => {}
