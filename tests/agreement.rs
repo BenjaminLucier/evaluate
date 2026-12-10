@@ -114,9 +114,75 @@ fn the_summary_lists_where_they_disagree() {
     assert_eq!(
         agreement(&verdicts).to_string(),
         "\
-judge against human: agreed on 3/5 (60.0%), kappa 0.167
-  passed 2/3 good and failed 1/2 bad
+judge against human: agreed on 3/5 (60.0%), kappa 0.167, Scott's pi 0.167
+  passed 2/3 good (95% CI 21-94%) and failed 1/2 bad (95% CI 9-91%)
+  Youden's J 0.167: too low to correct a pass rate with
   wrongly passed: 2
   wrongly failed: 3"
     );
+}
+
+fn near(value: Option<(f64, f64)>, expected: (f64, f64)) -> bool {
+    value.is_some_and(|(low, high)| {
+        (low - expected.0).abs() < 5e-4 && (high - expected.1).abs() < 5e-4
+    })
+}
+
+#[test]
+fn recall_and_specificity_come_with_wilson_intervals() {
+    // 20 of 25 and 15 of 25, worked out from the Wilson score formula.
+    let mixed = mixed();
+    assert!(near(mixed.recall_interval(), (0.609, 0.911)));
+    assert!(near(mixed.specificity_interval(), (0.407, 0.766)));
+    assert_eq!(agreement(&[(true, true)]).specificity_interval(), None);
+}
+
+#[test]
+fn youden_and_scott_pi_match_their_definitions() {
+    let mixed = mixed();
+    // 0.8 + 0.6 - 1.
+    assert!(close(mixed.youden(), 0.4));
+    // Pass rates of 0.5 and 0.6 pool to 0.55, so luck is 0.505: (0.7 - 0.505) / 0.495.
+    assert!(close(mixed.scott_pi(), 0.195 / 0.495));
+}
+
+#[test]
+fn skewed_labels_make_scott_pi_more_cautious_than_kappa() {
+    // 90 good answers, all passed; of 10 bad ones the judge catches 2.
+    let verdicts = [
+        vec![(true, true); 90],
+        vec![(false, false); 2],
+        vec![(false, true); 8],
+    ];
+    let skewed = agreement(&verdicts.concat());
+    assert!(skewed.scott_pi().unwrap() < skewed.kappa().unwrap());
+}
+
+#[test]
+fn the_corrected_pass_rate_takes_the_judges_mistakes_out() {
+    // A judge that passes 60 of 100 new runs, with a recall of 0.8 and a specificity of 0.6:
+    // (0.6 + 0.6 - 1) / 0.4 = 0.5 of the answers are really good.
+    let mixed = mixed();
+    assert!(close(mixed.corrected_pass_rate(60, 100), 0.5));
+    // With a pass and a fail added to each count: 61/102, 21/27 and 16/27, and Lee et al.'s
+    // variance around 0.515.
+    assert!(near(
+        mixed.corrected_pass_rate_interval(60, 100),
+        (0.099, 0.930)
+    ));
+    // Passing fewer than the judge's false passes explain is none good.
+    assert!(close(mixed.corrected_pass_rate(30, 100), 0.0));
+    assert_eq!(mixed.corrected_pass_rate(1, 0), None);
+}
+
+#[test]
+fn a_judge_that_cannot_tell_good_from_bad_corrects_nothing() {
+    // Passes everything: a recall of 1 and a specificity of 0 make Youden's J 0.
+    let lenient = agreement(&[vec![(true, true); 19], vec![(false, true)]].concat());
+    assert!(close(lenient.youden(), 0.0));
+    assert_eq!(lenient.corrected_pass_rate(95, 100), None);
+    assert_eq!(lenient.corrected_pass_rate_interval(95, 100), None);
+    // Without bad runs, the specificity is unknown.
+    let all_good = agreement(&[(true, true), (true, false)]);
+    assert_eq!(all_good.corrected_pass_rate(1, 2), None);
 }

@@ -121,6 +121,8 @@ async fn support_replies() -> Result<Report<&'static str>, Error> {
 ```
 
 To find out whether the judge is any good, `Report::agreement` compares it with your own labels.
+It gives intervals on how many good and bad answers the judge gets right, and can take the judge's
+mistakes back out of a pass rate it gave elsewhere.
 A `Jury` of several judges, best from different models, votes and makes fewer mistakes.
 
 `Pairwise` asks the judge which of two answers is better instead, such as the new version's and the

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::report::{as_f64, distinct};
+use crate::stats;
 use crate::{Outcome, Report, Score};
 
 impl<O> Report<O> {
@@ -155,7 +156,108 @@ impl Agreement {
         let luck = truth_passes * scorer_passes + (1.0 - truth_passes) * (1.0 - scorer_passes);
         (luck < 1.0).then(|| (accuracy - luck) / (1.0 - luck))
     }
+
+    /// A 95% confidence interval for the [`recall`](Self::recall), also known as sensitivity, as
+    /// its low and high end: the Wilson score interval. `None` if there are no good runs.
+    ///
+    /// With 20 good runs, a recall of 0.9 could well be 0.7, so label enough runs of each kind.
+    pub fn recall_interval(&self) -> Option<(f64, f64)> {
+        stats::wilson(self.both_pass, self.both_pass + self.false_fails())
+    }
+
+    /// A 95% confidence interval for the [`specificity`](Self::specificity), as its low and high
+    /// end: the Wilson score interval. `None` if there are no bad runs.
+    pub fn specificity_interval(&self) -> Option<(f64, f64)> {
+        stats::wilson(self.both_fail, self.both_fail + self.false_passes())
+    }
+
+    /// Youden's J: [`recall`](Self::recall) plus [`specificity`](Self::specificity), less 1. It is
+    /// 1 for a scorer that is always right, and 0 for one whose verdict says nothing about the
+    /// truth, however often it passes. `None` without good runs and bad runs.
+    ///
+    /// Below 0.2, the scorer tells good from bad too poorly for
+    /// [`corrected_pass_rate`](Self::corrected_pass_rate) to work.
+    pub fn youden(&self) -> Option<f64> {
+        Some(self.recall()? + self.specificity()? - 1.0)
+    }
+
+    /// Scott's pi: like [`kappa`](Self::kappa), but luck is worked out from the two scorers' pass
+    /// rates pooled. When nearly every answer is good, kappa can be high for a scorer that still
+    /// misses most bad answers, and pi is the more cautious of the two.
+    ///
+    /// `None` without runs, or if both gave every run the same verdict.
+    pub fn scott_pi(&self) -> Option<f64> {
+        let accuracy = self.accuracy()?;
+        let truth_passes = share(self.both_pass + self.false_fails(), self.n())?;
+        let scorer_passes = share(self.both_pass + self.false_passes(), self.n())?;
+        let pooled = f64::midpoint(truth_passes, scorer_passes);
+        let luck = pooled.powi(2) + (1.0 - pooled).powi(2);
+        (luck < 1.0).then(|| (accuracy - luck) / (1.0 - luck))
+    }
+
+    /// The share of answers that are really good, from a scorer that passed `passed` of `n` other
+    /// runs, allowing for the mistakes it makes here. A judge that passes bad answers makes a pass
+    /// rate look better than it is, and this takes that back out.
+    ///
+    /// It is the Rogan–Gladen estimate: the pass rate plus the specificity less 1, over Youden's J,
+    /// kept within 0 and 1. The runs labelled here have to be like the other runs, such as a random
+    /// sample of them.
+    ///
+    /// `None` without `n`, without good and bad runs here, or when [`youden`](Self::youden) is
+    /// below 0.2.
+    ///
+    /// ```
+    /// use evaluate::Report;
+    ///
+    /// /// The share of polite answers in a new report, which only the judge scored.
+    /// fn polite(labelled: &Report<String>, new: &Report<String>) -> Option<f64> {
+    ///     let agreement = labelled.agreement("human", "polite")?;
+    ///     let judge = new.scorers().iter().find(|scorer| scorer.name() == "polite")?;
+    ///     let passed = judge.n() - judge.failures().len();
+    ///     agreement.corrected_pass_rate(passed, judge.n())
+    /// }
+    /// ```
+    pub fn corrected_pass_rate(&self, passed: usize, n: usize) -> Option<f64> {
+        let j = self.correctable(n)?;
+        let pass_rate = as_f64(passed) / as_f64(n);
+        Some(((pass_rate + self.specificity()? - 1.0) / j).clamp(0.0, 1.0))
+    }
+
+    /// A 95% confidence interval for the [`corrected_pass_rate`](Self::corrected_pass_rate), as its
+    /// low and high end, under the same conditions.
+    ///
+    /// It carries the doubt from both sides: the other runs' pass rate, and the recall and
+    /// specificity measured here. That is the variance of Lee et al. (2025), with one pass and one
+    /// fail added to each count so that a count of none or all still leaves doubt. With few
+    /// labelled runs, the labels are most of the width.
+    pub fn corrected_pass_rate_interval(&self, passed: usize, n: usize) -> Option<(f64, f64)> {
+        self.correctable(n)?;
+        let adjusted = |part: usize, whole: usize| {
+            let whole = as_f64(whole + 2);
+            ((as_f64(part) + 1.0) / whole, whole)
+        };
+        let (pass_rate, n) = adjusted(passed, n);
+        let (recall, good) = adjusted(self.both_pass, self.both_pass + self.false_fails());
+        let (specificity, bad) = adjusted(self.both_fail, self.both_fail + self.false_passes());
+        let j = recall + specificity - 1.0;
+        let rate = ((pass_rate + specificity - 1.0) / j).clamp(0.0, 1.0);
+        let variance = (pass_rate * (1.0 - pass_rate) / n
+            + (1.0 - rate).powi(2) * specificity * (1.0 - specificity) / bad
+            + rate.powi(2) * recall * (1.0 - recall) / good)
+            / j.powi(2);
+        let margin = stats::Z_975 * variance.sqrt();
+        Some(((rate - margin).max(0.0), (rate + margin).min(1.0)))
+    }
+
+    /// Youden's J, if a pass rate over `n` runs can be corrected with it.
+    fn correctable(&self, n: usize) -> Option<f64> {
+        let j = self.youden()?;
+        (n > 0 && j >= MIN_YOUDEN).then_some(j)
+    }
 }
+
+/// Below this Youden's J, correcting a pass rate divides by too little to be worth it.
+const MIN_YOUDEN: f64 = 0.2;
 
 impl fmt::Display for Agreement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -173,13 +275,29 @@ impl fmt::Display for Agreement {
         if let Some(kappa) = self.kappa() {
             write!(f, ", kappa {kappa:.3}")?;
         }
+        if let Some(pi) = self.scott_pi() {
+            write!(f, ", Scott's pi {pi:.3}")?;
+        }
         let good = self.both_pass + self.false_fails();
         let bad = self.both_fail + self.false_passes();
+        let percent = |interval: Option<(f64, f64)>| match interval {
+            Some((low, high)) => format!(" (95% CI {:.0}-{:.0}%)", low * 100.0, high * 100.0),
+            None => String::new(),
+        };
         write!(
             f,
-            "\n  passed {}/{good} good and failed {}/{bad} bad",
-            self.both_pass, self.both_fail
+            "\n  passed {}/{good} good{} and failed {}/{bad} bad{}",
+            self.both_pass,
+            percent(self.recall_interval()),
+            self.both_fail,
+            percent(self.specificity_interval()),
         )?;
+        if let Some(j) = self.youden() {
+            write!(f, "\n  Youden's J {j:.3}")?;
+            if j < MIN_YOUDEN {
+                f.write_str(": too low to correct a pass rate with")?;
+            }
+        }
         for (label, ids) in [
             ("wrongly passed", self.false_pass_cases()),
             ("wrongly failed", self.false_fail_cases()),
