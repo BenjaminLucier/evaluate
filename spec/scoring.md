@@ -1,7 +1,8 @@
 ---
 code: [src/score.rs, src/scorer.rs, src/scorers.rs, src/adapters.rs, src/context.rs, src/lists.rs,
-  src/valid_json.rs, src/text.rs]
-tests: [tests/scorers.rs, tests/adapters.rs, tests/lists.rs, tests/json.rs, tests/text.rs]
+  src/valid_json.rs, src/text.rs, src/combine.rs]
+tests: [tests/scorers.rs, tests/adapters.rs, tests/lists.rs, tests/json.rs, tests/text.rs,
+  tests/combine.rs]
 ---
 # Scoring
 
@@ -14,6 +15,8 @@ how long the subject took and which trial it was.
 
 A check is a scorer made from a closure. Three functions change a scorer you already have: `on` has
 it judge one part of the output, `named` gives it another name and `when` limits it to some cases.
+`all_of` and `at_least` make one scorer of several, which passes when all of them or at least k
+pass.
 
 ## Rules
 - A score that is NaN or outside 0 to 1 can't be made.
@@ -46,6 +49,13 @@ it judge one part of the output, `named` gives it another name and `when` limits
 - A scorer can say which cases it applies to, and `when` does that for an existing scorer. Runs of
   the other cases are skipped, also when the subject returned an error.
 - A scorer that can't reach a verdict returns an error. Other scorers still judge the output.
+- `all_of` and `at_least` take a tuple of up to 8 scorers, or a `Vec` of one type. Parts that don't
+  apply to a case are left out, and the whole applies when any part does.
+- The combined score is the k-th highest of the parts' scores: the lowest for `all_of`, which needs
+  every part that applies. With fewer than k parts that apply, `at_least` fails with a score of 0.
+- A combined reason has a line for each part that failed, with its name and reason. `at_least`
+  starts with how many passed and how many were needed, and keeps the lines when it passes.
+- An error in any part is an error for the whole, naming the part. The parts run one after another.
 
 ## Not obvious
 - An out-of-range value is an error, not clamped. A judge that answers 7 out of 10 would otherwise
@@ -62,6 +72,10 @@ it judge one part of the output, `named` gives it another name and `when` limits
 - Words are split at anything that isn't a letter or digit, so "don't" is "don" and "t". The
   word measures don't drop words like "the" or "a", which only make sense in English.
 - `Similarity` keeps the reason when a close text passes, so a report shows what differed.
+- Combining keeps each part's reason. Taking the product of the parts' scores, as some harnesses
+  do, says that something failed but not what.
+- Combined parts aren't in the report on their own. To see each part's pass rate too, add them as
+  scorers as well.
 - There is no regular expression scorer, since it would add a dependency for what a check does in
   one line.
 - Scorers are fixed when the code is compiled. To choose one while it runs, write an enum that
