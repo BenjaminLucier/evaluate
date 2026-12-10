@@ -54,6 +54,9 @@ pub trait Scorer<I, O, E> {
 }
 
 /// Passes when the output equals the expected value. A case without one fails.
+///
+/// Text has to match exactly, in case, punctuation and spacing. To overlook those, compare after
+/// [`normalize`](crate::normalize) in a check.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ExactMatch;
 

@@ -1,0 +1,2 @@
+# Names that are not code, for doc comments. ".." keeps clippy's own list.
+doc-valid-idents = ["SQuAD", ".."]
