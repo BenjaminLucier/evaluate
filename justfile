@@ -3,7 +3,7 @@ default:
     @just --list
 
 # Everything CI checks, except semver-checks, which compares with the release on crates.io.
-check: lint test
+check: lint test examples book
     cargo fmt --all --check
     cargo hack clippy --feature-powerset --locked -- -D warnings
     cargo +1.85 check --all-features --locked
@@ -11,11 +11,14 @@ check: lint test
     cargo publish --dry-run --locked --allow-dirty
     cargo deny --locked check
     zizmor .github/workflows
-    mdbook build docs
 
-# Preview the book, rebuilding as it changes.
+# Run every example: each checks what the book says about it.
+examples:
+    for example in examples/*.rs; do cargo run --quiet --all-features --locked --example "$(basename "$example" .rs)" > /dev/null; done
+
+# Build the book into docs/book. `mdbook serve docs --open` previews it as you edit.
 book:
-    mdbook serve docs --open
+    mdbook build docs
 
 # Format the code.
 fmt:

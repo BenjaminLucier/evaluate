@@ -31,5 +31,34 @@ async fn main() -> Result<(), Error> {
         .await?;
     println!("{report}");
     // ANCHOR_END: eval
+
+    // Each measure: its name, mean, passes and failing cases.
+    let expected = [
+        ("hit@3", 0.667, 2, &["care"][..]),
+        ("recall@3", 0.5, 1, &["sizes", "care"][..]),
+        ("mrr", 0.5, 1, &["sizes", "care"][..]),
+        ("ndcg@3", 0.462, 1, &["sizes", "care"][..]),
+    ];
+    assert_eq!(report.scorers().len(), expected.len());
+    for (scorer, (name, mean, passed, failing)) in report.scorers().iter().zip(expected) {
+        assert_eq!(scorer.name(), name);
+        assert!((scorer.mean().unwrap() - mean).abs() < 5e-4);
+        assert!((scorer.pass_rate().unwrap() - f64::from(passed) / 3.0).abs() < 1e-12);
+        assert_eq!(scorer.failing_cases(), failing);
+    }
+    // `sizes` found one of its two documents, in second place; `care` found nothing.
+    let sizes: Vec<_> = report.runs()[1]
+        .outcomes()
+        .iter()
+        .map(|outcome| outcome.score().unwrap().value())
+        .collect();
+    assert_eq!(report.runs()[1].case_id(), "sizes");
+    assert_eq!(sizes[1..3], [0.5, 0.5]);
+    assert!((sizes[3] - 0.39).abs() < 0.005);
+    let care = report.runs()[2].outcomes().iter();
+    assert!(
+        care.map(|outcome| outcome.score().unwrap().value())
+            .all(|value| value.abs() < 1e-12)
+    );
     Ok(())
 }

@@ -39,5 +39,52 @@ async fn main() -> Result<(), Error> {
     // ANCHOR: detail
     println!("{report:#}");
     // ANCHOR_END: detail
+
+    // What the page reads from the summary: one block per scorer, in the order they were added.
+    let expected = [
+        (
+            "exact_match",
+            0.333,
+            (0.062, 0.795),
+            1,
+            &["japan", "australia"][..],
+        ),
+        ("contains", 0.667, (0.205, 0.938), 2, &["australia"][..]),
+        ("short", 0.667, (0.205, 0.938), 2, &["japan"][..]),
+    ];
+    assert_eq!(report.scorers().len(), expected.len());
+    for (scorer, (name, mean, (low, high), passed, failing)) in
+        report.scorers().iter().zip(expected)
+    {
+        assert_eq!(scorer.name(), name);
+        assert!((scorer.mean().unwrap() - mean).abs() < 5e-4);
+        let (lo, hi) = scorer.interval().unwrap();
+        assert!((lo - low).abs() < 5e-4 && (hi - high).abs() < 5e-4);
+        // Three runs scored, not four: the timeout is counted on its own.
+        assert_eq!(scorer.n(), 3);
+        assert!((scorer.pass_rate().unwrap() - f64::from(passed) / 3.0).abs() < 1e-12);
+        assert_eq!(scorer.failing_cases(), failing);
+        assert_eq!(scorer.errored_cases(), ["peru"]);
+        assert_eq!(
+            scorer.errors()[0].error(),
+            "the subject failed: the model timed out"
+        );
+    }
+
+    // The reasons `{report:#}` shows. The check gives none.
+    let reasons = |i: usize| -> Vec<Option<&str>> {
+        report.scorers()[i]
+            .failures()
+            .iter()
+            .map(|f| f.reason())
+            .collect()
+    };
+    let not_expected = Some("the output is not the expected value");
+    assert_eq!(reasons(0), [not_expected, not_expected]);
+    assert_eq!(
+        reasons(1),
+        [Some("the output does not contain \"Canberra\"")]
+    );
+    assert_eq!(reasons(2), [None]);
     Ok(())
 }

@@ -74,5 +74,40 @@ async fn main() -> Result<(), Error> {
 
     println!("{report:#}");
     // ANCHOR_END: eval
+
+    // Every answer was right; two of three were reached the wrong way.
+    let [answer, tools] = report.scorers() else {
+        panic!("two scorers")
+    };
+    assert_eq!(answer.pass_rate(), Some(1.0));
+    let (low, high) = answer.interval().unwrap();
+    assert!((low - 0.380).abs() < 5e-4 && (high - 1.0).abs() < 5e-4);
+    assert!((tools.mean().unwrap() - 1.0 / 3.0).abs() < 1e-12);
+    let (low, high) = tools.interval().unwrap();
+    assert!((low - 0.062).abs() < 5e-4 && (high - 0.795).abs() < 5e-4);
+    let failures: Vec<_> = tools
+        .failures()
+        .iter()
+        .map(|f| (f.case_id(), f.reason()))
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            ("percent", Some("missing \"calculator\"")),
+            (
+                "half",
+                Some("the calls were [\"calculator\", \"search\"], out of order")
+            ),
+        ]
+    );
+
+    // The tokens: total, mean, lowest and highest.
+    let tokens = &report.metrics()[0];
+    assert_eq!(
+        (tokens.name(), tokens.n(), tokens.total()),
+        ("tokens", 3, 1025.0)
+    );
+    assert!((tokens.mean().unwrap() - 341.7).abs() < 0.05);
+    assert_eq!((tokens.min(), tokens.max()), (Some(95.0), Some(620.0)));
     Ok(())
 }

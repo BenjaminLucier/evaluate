@@ -15,6 +15,21 @@ async fn main() -> Result<(), Error> {
 "#;
     let cases: Vec<Case<String, String>> = Case::read_jsonl(dataset.as_bytes())?;
     // ANCHOR_END: dataset
+    let ids: Vec<_> = cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(ids, ["france", "japan", "peru"]);
+    assert_eq!(cases[0].tags, ["europe"]);
+    assert_eq!(cases[1].expected.as_deref(), Some("Tokyo"));
+    assert_eq!(cases[2].tags, [] as [String; 0]);
+    // A misspelt field is an error that names the line; blank lines are skipped.
+    let misspelt = "\n{\"id\": \"a\", \"input\": \"q\"}\n{\"id\": \"b\", \"input\": \"q\", \"expectd\": \"x\"}";
+    let error = Case::<String, String>::read_jsonl(misspelt.as_bytes()).unwrap_err();
+    let cause = std::error::Error::source(&error)
+        .expect("a cause")
+        .to_string();
+    assert!(
+        cause.contains("expectd") && cause.contains("line 3"),
+        "{cause}"
+    );
 
     let calls = Cell::new(0);
     let model = async |question: &String| {
@@ -38,6 +53,9 @@ async fn main() -> Result<(), Error> {
     report.write_json(&mut saved)?;
     // ANCHOR_END: save
     println!("{} bytes saved, {} calls so far", saved.len(), calls.get());
+    // Read back as the same report.
+    assert_eq!(Report::<String>::read_json(saved.as_slice())?, report);
+    assert_eq!(calls.get(), 3);
 
     // ANCHOR: rescore
     // A new check on the saved answers. The model isn't called again.
@@ -50,6 +68,21 @@ async fn main() -> Result<(), Error> {
     println!("{rescored}");
     println!("{} calls so far", calls.get());
     // ANCHOR_END: rescore
+    // Both scorers pass the two answers, peru stays an error, and the model wasn't called again.
+    assert_eq!(calls.get(), 3);
+    let names: Vec<_> = rescored
+        .scorers()
+        .iter()
+        .map(evaluate::ScorerReport::name)
+        .collect();
+    assert_eq!(names, ["contains", "ends_with_full_stop"]);
+    for scorer in rescored.scorers() {
+        assert_eq!((scorer.n(), scorer.pass_rate()), (2, Some(1.0)));
+        let (low, high) = scorer.interval().unwrap();
+        assert!((low - 0.289).abs() < 5e-4 && (high - 1.0).abs() < 5e-4);
+        assert_eq!(scorer.errored_cases(), ["peru"]);
+    }
+    assert_eq!(rescored.tags(), ["europe", "asia"]);
 
     // ANCHOR: resume
     // Log each run as it finishes. Here the log is in memory; in practice it's a file.
@@ -69,5 +102,10 @@ async fn main() -> Result<(), Error> {
     println!("{report}");
     println!("{} call to finish it", calls.get() - before);
     // ANCHOR_END: resume
+    // Only peru ran again, and it timed out again.
+    assert_eq!(calls.get() - before, 1);
+    let contains = &report.scorers()[0];
+    assert_eq!((contains.n(), contains.pass_rate()), (2, Some(1.0)));
+    assert_eq!(contains.errored_cases(), ["peru"]);
     Ok(())
 }

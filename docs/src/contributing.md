@@ -15,7 +15,7 @@ The book's source is in `docs/src`, and its examples are the programs in `exampl
 builds and lints. To preview it with live reload:
 
 ```sh
-cargo install mdbook@0.5.4 mdbook-mermaid@0.17.1 mdbook-katex@0.10.0
+cargo install --locked mdbook@0.5.4 mdbook-mermaid@0.17.1 mdbook-katex@0.10.0
 mdbook serve docs --open
 ```
 

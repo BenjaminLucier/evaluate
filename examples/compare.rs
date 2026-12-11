@@ -1,7 +1,7 @@
 //! Compare a new version with a baseline, and decide whether CI should pass.
 //! Run with `cargo run --example compare`.
 
-use evaluate::{Case, Error, Eval, Gate, Report};
+use evaluate::{Breach, Case, Error, Eval, Gate, Report, Trend, Verdict};
 
 /// Forty questions, numbered.
 fn cases() -> Vec<Case<u32, bool>> {
@@ -61,5 +61,70 @@ async fn main() -> Result<(), Error> {
     );
     println!("before any run: {:?}", evaluate::cases_to_detect(0.05));
     // ANCHOR_END: plan
+
+    let close = |value: Option<f64>, expected: f64, within: f64| {
+        assert!(
+            (value.unwrap() - expected).abs() < within,
+            "{value:?} is not {expected}"
+        );
+    };
+    // What changed between the runs: the prompt.
+    let [change] = comparison.metadata_changes() else {
+        panic!("one metadata change")
+    };
+    assert_eq!(
+        (change.key(), change.before(), change.after()),
+        ("prompt", Some("v1"), Some("v2"))
+    );
+
+    // `correct`: 0.800 -> 0.650, a drop of 2.5 to 27.5 points, worse, at 1 in 32.
+    close(correct.baseline_mean(), 0.8, 1e-12);
+    close(correct.mean(), 0.65, 1e-12);
+    close(correct.difference(), -0.15, 1e-12);
+    let (low, high) = correct.difference_interval().unwrap();
+    close(Some(low), -0.275, 5e-4);
+    close(Some(high), -0.025, 5e-4);
+    assert!(high < 0.0);
+    assert_eq!(correct.verdict(), Some(Verdict::Worse));
+    close(correct.p_value(), 1.0 / 32.0, 5e-5);
+    assert_eq!(
+        (correct.cases(), correct.baseline_n(), correct.n()),
+        (40, 40, 40)
+    );
+    assert_eq!(
+        correct.worse_cases(),
+        ["q01", "q07", "q13", "q19", "q31", "q37"]
+    );
+    assert_eq!(correct.better_cases(), [] as [String; 0]);
+
+    // `tokens`: 22.7% fewer, and surely not chance.
+    let tokens = &comparison.metrics()[0];
+    close(tokens.baseline_mean(), 220.5, 0.05);
+    close(tokens.mean(), 170.5, 0.05);
+    close(
+        tokens
+            .mean()
+            .zip(tokens.baseline_mean())
+            .map(|(a, b)| a / b - 1.0),
+        -0.227,
+        5e-4,
+    );
+    assert_eq!(tokens.trend(), Some(Trend::Lower));
+    assert!(tokens.p_value().unwrap() < 0.00015);
+
+    // The gate fails on the one verdict of worse.
+    let breaches = Gate::new().check(&comparison).unwrap_err();
+    assert!(matches!(
+        breaches.breaches(),
+        [Breach::Worse { scorer, .. }] if scorer == "correct"
+    ));
+    assert_eq!(breaches.to_string(), "correct: worse (p = 0.0313)");
+    // It would pass only with a margin above 0.275.
+    assert!(Gate::new().margin(0.27).check(&comparison).is_err());
+    assert!(Gate::new().margin(0.28).check(&comparison).is_ok());
+
+    // About a third of the worst-case number.
+    assert_eq!(correct.cases_to_detect(0.05), Some(542));
+    assert_eq!(evaluate::cases_to_detect(0.05), Some(1578));
     Ok(())
 }
