@@ -11,7 +11,7 @@ much better than two separate means can.
 ```text
 metadata prompt: v1 -> v2
 correct: mean 0.800 -> 0.650 (-0.150, 95% CI -0.275 to -0.025), worse (p = 0.0313, cases: 40, runs: 40 -> 40)
-  worse: q01, q07, q13, q19, q31, q37
+  newly failing: q01, q07, q13, q19, q31, q37
 tokens: mean 220.5 -> 170.5 (-22.7%), lower (p = 0.0001, cases: 40, runs: 40 -> 40)
 ```
 
@@ -32,10 +32,15 @@ Take `correct`:
   happen by chance if nothing had really changed. Six cases went from pass to fail and none the
   other way: by chance alone, that's as likely as six coin flips all landing the same way, 1 in 32.
 - **`cases: 40, runs: 40 -> 40`**: what the comparison rests on.
-- **`worse:`** lists the cases whose score went down. `better:` lists those that went up.
+- **`newly failing:`** lists the cases that passed in every run of the baseline and failed in at
+  least one run now: what a regression usually looks like. `also worse:` lists the other cases
+  whose score went down, and `better:` those that went up. Each may be chance, a judge's above
+  all.
 
 `metadata prompt: v1 -> v2` lists every metadata key that differs, so you can see what changed
-between the runs.
+between the runs. Some changes make the comparison meaningless: a stricter judge model looks just
+like worse outputs. Note the judge's model under its own key, and have the [gate](ci.md) require it
+to be the same.
 
 ## Unclear isn't unchanged
 
@@ -59,7 +64,9 @@ interval still reaches 0: something certainly broke, but it might be rare. Both 
 - A case is compared when both reports have at least one score for it. Errors are left out.
 - Every compared case weighs the same, however many of its trials were scored.
 - A case that the scorer applies to in either report, but that isn't scored in both, is listed as
-  `not compared`. An outage in either run shows up here.
+  `not compared`. An outage in either run shows up here. Cases that were added or removed are
+  uncompared by every scorer and metric alike, so the summary lists them once, at the end, as
+  `not compared, in every comparison:`.
 - A scorer or metric that only one report has is listed with nothing to compare.
 - Cases in [groups](cases.md#groups) are counted by group, in the test and the interval.
 
@@ -96,7 +103,8 @@ for scorer in comparison.scorers() {
 ```
 
 Each `ScorerComparison` has `baseline_mean`, `mean`, `difference`, `difference_interval`,
-`p_value`, `verdict`, `cases`, `groups`, `runs`, `errors`, `worse_cases`, `better_cases`,
+`p_value`, `verdict`, `cases`, `groups`, `runs`, `errors`, `newly_failing`, `worse_cases`,
+`better_cases`,
 `uncompared_cases` and `cases_to_detect`. Each `MetricComparison` has the same with a `trend`
 instead of a verdict.
 

@@ -13,6 +13,8 @@ lets the mean drop by a set amount, and uncompared cases can be allowed. Checkin
 a scorer fell short, one per line when printed. Exit codes are up to the caller.
 
 ## Rules
+- Metadata keys the gate is told must be the same are checked first, in the order given. A key
+  that differs from the baseline's, or that only one of them has, fails.
 - Each scorer of the comparison is checked, in its order. Metrics aren't.
 - A scorer that compared no case fails, even when uncompared cases are allowed.
 - Without a margin, a scorer fails when its verdict is worse.
@@ -24,6 +26,8 @@ a scorer fell short, one per line when printed. Exit codes are up to the caller.
 - Every breach is listed, so a scorer can fail in several ways at once.
 
 ## Not obvious
+- A judge's model changes its verdicts a great deal: the same outputs can go from 42 of 42 to 11 of
+  41 passing. Requiring its metadata to be the same keeps that from reading as a regression.
 - Errors are left out of the comparison, so a gate that only looked for worse would pass an outage.
   That is why errors and uncompared cases fail by default.
 - A margin is stricter as well as looser. A drop that is surely real but smaller than the margin

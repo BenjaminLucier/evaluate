@@ -127,3 +127,66 @@ fn resuming_can_be_spawned_on_a_multithreaded_runtime() {
     let report = block_on(assert_send(eval.resume(earlier, |_| {}))).unwrap();
     assert_eq!(report.metrics()[0].total(), 9.0);
 }
+
+#[test]
+fn a_case_whose_version_changed_is_run_again() {
+    let versioned = |versions: &[(&str, Option<&str>)]| -> Vec<Case<String>> {
+        let case = |(id, version): &(&str, Option<&str>)| {
+            let case = Case::new(*id, String::from(*id));
+            match version {
+                Some(version) => case.with_version(*version),
+                None => case,
+            }
+        };
+        versions.iter().map(case).collect()
+    };
+    let first = Eval::new(
+        versioned(&[
+            ("same", Some("1")),
+            ("edited", Some("1")),
+            ("unversioned", None),
+        ]),
+        async |input: &String| Ok(format!("old {input}")),
+    )
+    .scorer(Rubric::new("good", "It is good.", passes));
+    let earlier = block_on(first.run()).unwrap().into_runs();
+
+    let called = RefCell::new(Vec::new());
+    let subject = async |input: &String| {
+        called.borrow_mut().push(input.clone());
+        Ok(format!("new {input}"))
+    };
+    let cases = versioned(&[
+        ("same", Some("1")),
+        ("edited", Some("2")),
+        ("unversioned", Some("1")),
+    ]);
+    let eval = Eval::new(cases, &subject).scorer(Rubric::new("good", "It is good.", passes));
+    let report = block_on(eval.resume(earlier, |_| {})).unwrap();
+
+    assert_eq!(*called.borrow(), ["edited", "unversioned"]);
+    let runs: Vec<_> = report
+        .runs()
+        .iter()
+        .map(|run| (run.output().unwrap().as_str(), run.version()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("old same", Some("1")),
+            ("new edited", Some("2")),
+            ("new unversioned", Some("1")),
+        ]
+    );
+}
+
+#[test]
+fn rescoring_keeps_the_version_a_run_was_made_from() {
+    let case = |version: &str| [Case::<String>::new("a", String::from("a")).with_version(version)];
+    let subject = async |input: &String| Ok(input.clone());
+    let first = Eval::new(case("1"), subject).scorer(Rubric::new("good", "It is good.", passes));
+    let report = block_on(first.run()).unwrap();
+    let again = Eval::new(case("2"), subject).scorer(Rubric::new("good", "It is good.", passes));
+    let rescored = block_on(again.rescore(report)).unwrap();
+    assert_eq!(rescored.runs()[0].version(), Some("1"));
+}

@@ -9,6 +9,14 @@ use crate::{Case, Check, Context, Error, Measured, Report, Run, Score, Scorer, S
 /// Runs by case id and trial.
 type Earlier<O> = HashMap<String, HashMap<usize, Run<O>>>;
 
+/// How a run's output was made.
+struct Made {
+    trial: usize,
+    duration: Duration,
+    /// The case's version at the time.
+    version: Option<String>,
+}
+
 /// An evaluation: the cases, the subject to run on them, and the scorers that judge its outputs.
 ///
 /// See the [crate docs](crate) for a full example.
@@ -215,14 +223,15 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     /// cases, trials or scorers.
     ///
     /// A run that has an output isn't run again, and a scorer that has scored it doesn't score it
-    /// again. Scorers are matched by name. `finished` sees only the runs where something was done.
+    /// again, unless the case's [version](Case::version) differs from the run's. Scorers are
+    /// matched by name. `finished` sees only the runs where something was done.
     ///
     /// The earlier runs come from a log, as below, or from [`Report::into_runs`]. If there are
     /// several of the same trial, the last one counts. Those of other cases or trials are left out.
     ///
-    /// Nothing notices if the subject, an input or a rubric has changed since. Start over after
-    /// changing the subject or an input, and use [`rescore`](Self::rescore) after changing a
-    /// scorer.
+    /// Nothing else notices if the subject, an input or a rubric has changed since. Give cases a
+    /// version to redo the ones that changed, start over after changing the subject, and use
+    /// [`rescore`](Self::rescore) after changing a scorer.
     ///
     #[cfg_attr(feature = "json", doc = "```")]
     #[cfg_attr(not(feature = "json"), doc = "```ignore")]
@@ -320,7 +329,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     ///
     /// [`Error::CaseMismatch`] if the eval and the report don't have the same case ids, and the
     /// errors of [`run`](Self::run). Nothing is scored. A case whose input changed under the same
-    /// id isn't noticed.
+    /// id isn't noticed, and each run keeps the [version](Case::version) it was made from.
     pub async fn rescore(self, report: Report<S::Output>) -> Result<Report<S::Output>, Error>
     where
         K: Scorers<I, S::Output, E>,
@@ -343,9 +352,14 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             return Err(Error::CaseMismatch(case.id.clone()));
         }
 
-        let runs = pairs
-            .into_iter()
-            .map(|(case, run)| self.score(&names, case, run.trial, run.duration, run.output, &[]));
+        let runs = pairs.into_iter().map(|(case, run)| {
+            let made = Made {
+                trial: run.trial,
+                duration: run.duration,
+                version: run.version,
+            };
+            self.score(&names, case, made, run.output, &[])
+        });
         for run in run_all(runs, self.concurrency, |_| {}).await {
             report.record(run);
         }
@@ -379,6 +393,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
     where
         K: Scorers<I, S::Output, E>,
     {
+        let earlier = earlier.filter(|run| run.version == case.version);
         if let Some(Run {
             names: old_names,
             duration,
@@ -393,9 +408,12 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
                 .zip(&outcomes)
                 .filter_map(|(name, outcome)| Some((name, outcome.score()?)))
                 .collect();
-            let run = self
-                .score(names, case, trial, duration, Ok(output), &known)
-                .await;
+            let made = Made {
+                trial,
+                duration,
+                version: case.version.clone(),
+            };
+            let run = self.score(names, case, made, Ok(output), &known).await;
             let is_new =
                 run.names != old_names || run.outcomes != outcomes || run.metrics != metrics;
             return (run, is_new);
@@ -405,7 +423,12 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         let output = self.subject.run(&case.input).await;
         let duration = start.elapsed();
         let output = output.map_err(|error| error.describe());
-        let run = self.score(names, case, trial, duration, output, &[]).await;
+        let made = Made {
+            trial,
+            duration,
+            version: case.version.clone(),
+        };
+        let run = self.score(names, case, made, output, &[]).await;
         (run, true)
     }
 
@@ -414,8 +437,7 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         &self,
         names: &Arc<Names>,
         case: &Case<I, E>,
-        trial: usize,
-        duration: Duration,
+        made: Made,
         output: Result<S::Output, String>,
         known: &[(&str, &Score)],
     ) -> Run<S::Output>
@@ -427,8 +449,8 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
         match &output {
             Ok(output) => {
                 let mut context = Context::new(case, output);
-                context.duration = duration;
-                context.trial = trial;
+                context.duration = made.duration;
+                context.trial = made.trial;
                 self.scorers.score(context, known, &mut outcomes).await;
                 self.scorers.measure(Some(context), &mut metrics);
             }
@@ -442,8 +464,9 @@ impl<I, E, S: Subject<I>, K> Eval<I, E, S, K> {
             case_id: case.id.clone(),
             tags: case.tags.clone(),
             group: case.group.clone(),
-            trial,
-            duration,
+            version: made.version,
+            trial: made.trial,
+            duration: made.duration,
             output,
             outcomes,
             metrics,

@@ -95,4 +95,15 @@ An empty log has no runs, so the first time this runs everything.
 
 Saved results are matched by case id and scorer name. Nothing notices when the subject, an input or
 a rubric changed under the same name, so a resumed report could mix old and new. Start over after
-changing the subject or the cases, and use `rescore` after changing only a scorer.
+changing the subject, and use `rescore` after changing only a scorer.
+
+For cases that change one at a time, such as documents being edited, give each case a **version**:
+a hash of its content, or of the file the subject reads. Resuming runs a case again when its
+version differs from the one its earlier run was made with, and keeps the rest:
+
+```rust,ignore
+let case = Case::new(id, path).with_version(hash_of(&text));
+```
+
+Each run keeps its case's version, in saved reports and logs too. A run made before the case had
+a version counts as a different version, so it is run again.

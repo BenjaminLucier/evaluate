@@ -1,18 +1,20 @@
 use crate::concurrent::run_all;
-use crate::judge::split_reply;
+use crate::judge::{split_reply, verdict_word};
 use crate::{Error, Judge};
 
 /// Several judges that vote, which makes fewer mistakes than any one of them. A jury is a
 /// [`Judge`], so it works with [`Rubric`](crate::Rubric) and [`Pairwise`](crate::Pairwise).
 ///
 /// Every judge gets the same prompt, all at once. The verdict is the last line of each reply,
-/// ignoring case and punctuation, and the jury replies with the verdict that more than half of
-/// its judges gave. Its reply explains how many agreed and gives their reasons, then ends with the
-/// verdict. Without such a majority it returns an error, so the run counts as an error and not a
+/// ignoring case, punctuation and a label such as `Verdict:`, and the jury replies with the verdict
+/// that more than half of its judges gave. Its reply explains how many agreed and gives their
+/// reasons, then ends with the verdict. Without such a majority it returns an error, so the run counts as an error and not a
 /// fail: a judge that failed counts as a vote for nothing.
 ///
 /// Use an odd number of judges. Different models make different mistakes, so a jury of three
-/// models beats asking one model three times, though that helps too.
+/// models beats asking one model three times, though that helps too. A verdict near the line can
+/// flip from one asking to the next, and the majority of three flips less often:
+/// `Jury::new([&judge; 3])` asks one judge three times.
 ///
 /// ```
 /// use evaluate::{Error, Jury, Rubric};
@@ -26,6 +28,9 @@ use crate::{Error, Judge};
 ///     async move |prompt: &str| ask(model, prompt).await
 /// }));
 /// let polite = Rubric::new("polite", "The answer is polite.", jury);
+///
+/// let judge = async |prompt: &str| ask("model-a", prompt).await;
+/// let helpful = Rubric::new("helpful", "The answer says what to do next.", Jury::new([&judge; 3]));
 /// ```
 #[derive(Debug, Clone)]
 pub struct Jury<J> {
@@ -94,9 +99,8 @@ impl<J: Judge> Judge for Jury<J> {
     }
 }
 
-/// A verdict without case or the punctuation around it, so that `**PASS**` and `Pass.` agree.
+/// A verdict without case, a label or the punctuation around it, so that `**PASS**`, `Pass.` and
+/// `Verdict: pass` agree.
 fn normalise(verdict: &str) -> String {
-    verdict
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase()
+    verdict_word(verdict).to_lowercase()
 }

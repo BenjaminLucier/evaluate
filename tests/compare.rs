@@ -231,7 +231,7 @@ fn the_summary_shows_the_means_the_verdict_and_the_cases() {
         comparison.to_string(),
         "graded: mean 0.667 -> 0.667 (+0.000, 95% CI -1.000 to +1.000), could be chance \
          (p = 1.0000, cases: 3, runs: 3 -> 3)\n  \
-         worse: a\n  better: b\n  not compared: e, d"
+         newly failing: a\n  better: b\n  not compared: e, d"
     );
     let worse = collapse(1, 5).to_string();
     assert!(
@@ -459,5 +459,72 @@ fn the_difference_interval_counts_each_group_once() {
             .to_string()
             .contains("(p = 0.5000, cases: 8 in 4 groups, runs: 8 -> 8)"),
         "{comparison}"
+    );
+}
+
+#[test]
+fn newly_failing_cases_passed_every_run_before_and_fail_one_now() {
+    let comparison = compare(
+        &[
+            ("a", &[1.0, 1.0]),
+            ("b", &[1.0, 0.0]),
+            ("c", &[0.9, 0.8]),
+            ("d", &[1.0]),
+        ],
+        &[
+            ("a", &[1.0, 0.0]),
+            ("b", &[0.0, 0.0]),
+            ("c", &[0.6, 0.4]),
+            ("d", &[0.9]),
+        ],
+    );
+    // b was already failing, and d dropped without failing.
+    assert_eq!(comparison.newly_failing(), ["a", "c"]);
+    assert_eq!(comparison.worse_cases(), ["a", "b", "c", "d"]);
+    let summary = comparison.to_string();
+    assert!(
+        summary.ends_with("\n  newly failing: a, c\n  also worse: b, d"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn cases_uncompared_everywhere_are_listed_once() {
+    let numbers = |cases: &[(&str, f64)]| {
+        let cases = cases.iter().map(|(id, n)| Case::<_>::new(*id, *n));
+        let eval = Eval::new(cases, async |n: &f64| Ok(*n))
+            .scorer(Graded("one"))
+            .scorer(Graded("two"))
+            .metric("value", |run| *run.output);
+        block_on(eval.run()).unwrap()
+    };
+    let baseline = numbers(&[("a", 1.0), ("b", 1.0)]);
+    let report = numbers(&[("a", 1.0), ("b", 1.0), ("new1", 1.0), ("new2", 0.0)]);
+    let summary = report.compare(&baseline).to_string();
+    assert_eq!(summary.matches("new1").count(), 1, "{summary}");
+    assert!(
+        summary.ends_with("\nnot compared, in every comparison: new1, new2"),
+        "{summary}"
+    );
+    // On its own, each comparison still lists them.
+    let one = report.compare(&baseline).scorers()[0].to_string();
+    assert!(one.ends_with("\n  not compared: new1, new2"), "{one}");
+}
+
+#[test]
+fn a_list_of_uncompared_cases_only_some_share_is_listed_where_it_differs() {
+    let run = |cases: &[&str]| {
+        let cases = cases.iter().map(|id| Case::<_>::new(*id, 1.0));
+        let eval = Eval::new(cases, async |n: &f64| Ok(*n))
+            .scorer(Graded("one"))
+            .scorer(Graded("two"))
+            .scorer(when(|case: &Case<f64>| case.id != "b", Graded("some")));
+        block_on(eval.run()).unwrap()
+    };
+    let summary = run(&["a", "b", "c"]).compare(&run(&["a"])).to_string();
+    assert!(summary.contains("\n  not compared: c\n"), "{summary}");
+    assert!(
+        summary.ends_with("\nnot compared, in 2 of 3 comparisons: b, c"),
+        "{summary}"
     );
 }

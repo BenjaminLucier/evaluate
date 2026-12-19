@@ -43,6 +43,7 @@ impl<O> Report<O> {
                         &scores_by_case(self, after),
                         ROUNDING,
                     ),
+                    newly_failing: newly_failing(baseline, before, self, after),
                     errors,
                     runs: errors + report.map_or(0, ScorerReport::n),
                 }
@@ -129,17 +130,54 @@ impl fmt::Display for Comparison {
         if self.scorers.is_empty() {
             f.write_str("no scorers")?;
         }
+
+        // New or removed cases are uncompared everywhere: list them once, at the end.
+        let lists = self
+            .scorers
+            .iter()
+            .map(|scorer| &scorer.paired)
+            .chain(self.metrics.iter().map(|metric| &metric.paired))
+            .filter(|paired| paired.change.is_some())
+            .map(|paired| &paired.uncompared);
+        let shared = most_common(lists.clone().filter(|list| !list.is_empty()))
+            .filter(|(_, count)| *count > 1);
+        let listed = |uncompared: &Vec<String>| shared.is_none_or(|(list, _)| list != uncompared);
+
         for (i, scorer) in self.scorers.iter().enumerate() {
             if i > 0 {
                 f.write_str("\n")?;
             }
-            write!(f, "{scorer}")?;
+            scorer.write(f, listed(&scorer.paired.uncompared))?;
         }
         for metric in &self.metrics {
-            write!(f, "\n{metric}")?;
+            f.write_str("\n")?;
+            metric.write(f, listed(&metric.paired.uncompared))?;
+        }
+        if let Some((cases, count)) = shared {
+            let all = lists.count();
+            let which = if count == all {
+                String::from("every comparison")
+            } else {
+                format!("{count} of {all} comparisons")
+            };
+            write!(f, "\nnot compared, in {which}: {}", cases.join(", "))?;
         }
         Ok(())
     }
+}
+
+/// The list that comes up most often, with how often, or the first of those that tie.
+fn most_common<'a>(
+    lists: impl Iterator<Item = &'a Vec<String>>,
+) -> Option<(&'a Vec<String>, usize)> {
+    let mut counts: Vec<(&Vec<String>, usize)> = Vec::new();
+    for list in lists {
+        match counts.iter_mut().find(|(seen, _)| *seen == list) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((list, 1)),
+        }
+    }
+    counts.into_iter().rev().max_by_key(|(_, count)| *count)
 }
 
 /// A [metadata](Report::metadata) key whose value differs between two reports.
@@ -187,6 +225,8 @@ pub enum Verdict {
 pub struct ScorerComparison {
     name: String,
     paired: Paired,
+    /// The compared cases that passed every scored run in the baseline and failed one now.
+    newly_failing: Vec<String>,
     /// The report's runs of the scorer that ended in an error, over all its cases.
     errors: usize,
     /// The report's runs of the scorer that were scored or ended in an error.
@@ -474,6 +514,14 @@ impl ScorerComparison {
         self.runs
     }
 
+    /// The ids of the cases that passed in every scored run of the baseline and fail in at least
+    /// one of the report's, in the report's order. They are usually among the
+    /// [worse cases](Self::worse_cases), and are what a regression usually looks like. Each may
+    /// still be chance, above all with a judge.
+    pub fn newly_failing(&self) -> &[String] {
+        &self.newly_failing
+    }
+
     /// The ids of the cases whose mean score went down, by any amount. Each may be chance.
     pub fn worse_cases(&self) -> &[String] {
         &self.paired.lower
@@ -494,6 +542,13 @@ impl ScorerComparison {
 
 impl fmt::Display for ScorerComparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, true)
+    }
+}
+
+impl ScorerComparison {
+    /// The summary, with the uncompared cases or without them.
+    fn write(&self, f: &mut fmt::Formatter<'_>, uncompared: bool) -> fmt::Result {
         let Some(change) = self.paired.change else {
             return write!(f, "{}: nothing to compare", self.name);
         };
@@ -518,10 +573,32 @@ impl fmt::Display for ScorerComparison {
             self.paired.baseline_n,
             self.paired.n
         )?;
+        let none = Vec::new();
+        // Newly failing cases are worse too, and only listed once.
+        let worse: Vec<_> = self
+            .paired
+            .lower
+            .iter()
+            .filter(|id| !self.newly_failing.contains(id))
+            .cloned()
+            .collect();
+        let also = if self.newly_failing.is_empty() {
+            "worse"
+        } else {
+            "also worse"
+        };
         for (label, ids) in [
-            ("worse", &self.paired.lower),
+            ("newly failing", &self.newly_failing),
+            (also, &worse),
             ("better", &self.paired.higher),
-            ("not compared", &self.paired.uncompared),
+            (
+                "not compared",
+                if uncompared {
+                    &self.paired.uncompared
+                } else {
+                    &none
+                },
+            ),
         ] {
             if !ids.is_empty() {
                 write!(f, "\n  {label}: {}", ids.join(", "))?;
@@ -626,6 +703,13 @@ impl MetricComparison {
 
 impl fmt::Display for MetricComparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, true)
+    }
+}
+
+impl MetricComparison {
+    /// The summary, with the uncompared cases or without them.
+    fn write(&self, f: &mut fmt::Formatter<'_>, uncompared: bool) -> fmt::Result {
         let Some(change) = self.paired.change else {
             return write!(f, "{}: nothing to compare", self.name);
         };
@@ -656,7 +740,7 @@ impl fmt::Display for MetricComparison {
             self.paired.baseline_n,
             self.paired.n
         )?;
-        if !self.paired.uncompared.is_empty() {
+        if uncompared && !self.paired.uncompared.is_empty() {
             write!(f, "\n  not compared: {}", self.paired.uncompared.join(", "))?;
         }
         Ok(())
@@ -714,6 +798,46 @@ fn scores_by_case<O>(report: &Report<O>, scorer: Option<usize>) -> ByCase<'_> {
         }
     }
     by_case
+}
+
+/// The cases that passed every scored run of the scorer in `baseline` and failed at least one in
+/// `report`, in the report's order.
+fn newly_failing<A, B>(
+    baseline: &Report<A>,
+    before: Option<usize>,
+    report: &Report<B>,
+    after: Option<usize>,
+) -> Vec<String> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Vec::new();
+    };
+    let (_, passed_before) = passing(baseline, before);
+    let (order, passed_after) = passing(report, after);
+    order
+        .into_iter()
+        .filter(|id| passed_before.get(id) == Some(&true) && passed_after.get(id) == Some(&false))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// For each case with a score from the scorer at index `scorer`, whether every scored run passed,
+/// and the cases in the report's order.
+fn passing<O>(report: &Report<O>, scorer: usize) -> (Vec<&str>, HashMap<&str, bool>) {
+    let mut order = Vec::new();
+    let mut passed = HashMap::new();
+    for run in report.runs() {
+        let Some(score) = run.outcomes()[scorer].score() else {
+            continue;
+        };
+        passed
+            .entry(run.case_id())
+            .and_modify(|all: &mut bool| *all &= score.passed())
+            .or_insert_with(|| {
+                order.push(run.case_id());
+                score.passed()
+            });
+    }
+    (order, passed)
 }
 
 /// The values of the metric at index `metric`, for each case that has any.

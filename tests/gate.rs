@@ -135,3 +135,44 @@ fn a_margin_passes_a_real_drop_that_is_surely_small() {
     assert_eq!(Gate::new().margin(0.15).check(&comparison), Ok(()));
     assert!(Gate::new().margin(0.14).check(&comparison).is_err());
 }
+
+#[test]
+fn metadata_that_must_be_the_same_fails_the_gate_when_it_differs() {
+    let judged_by = |model: Option<&str>| {
+        let eval = Eval::new([Case::<_>::new("a", 1.0)], async |n: &f64| Ok(*n))
+            .scorer(Graded("graded"))
+            .metadata("prompt", "v1");
+        let eval = match model {
+            Some(model) => eval.metadata("judge", model),
+            None => eval,
+        };
+        block_on(eval.run()).unwrap()
+    };
+    let gate = Gate::new().allow_uncompared().same("judge");
+    let sonnet = judged_by(Some("sonnet"));
+    assert_eq!(
+        gate.check(&judged_by(Some("sonnet")).compare(&sonnet)),
+        Ok(())
+    );
+
+    let breaches = gate
+        .check(&judged_by(Some("haiku")).compare(&sonnet))
+        .unwrap_err();
+    assert_eq!(
+        breaches.breaches(),
+        [Breach::Metadata {
+            key: String::from("judge"),
+            before: Some(String::from("sonnet")),
+            after: Some(String::from("haiku")),
+        }]
+    );
+    assert_eq!(
+        breaches.to_string(),
+        "metadata judge differs from the baseline: sonnet -> haiku, so the scores can't be compared"
+    );
+    let unset = gate.check(&judged_by(None).compare(&sonnet)).unwrap_err();
+    assert!(matches!(
+        &unset.breaches()[0],
+        Breach::Metadata { after: None, .. }
+    ));
+}
