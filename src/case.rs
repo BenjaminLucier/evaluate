@@ -64,20 +64,16 @@ impl<I, E> Case<I, E> {
         self
     }
 
-    /// Sets the [version](Self::version).
+    /// Sets the [version](Self::version). Use a hash that stays the same from one build to the
+    /// next, such as SHA-256: the standard library's `DefaultHasher` can change between Rust
+    /// releases, and a changed version reruns the case.
     ///
     /// ```
-    /// use std::hash::{DefaultHasher, Hash, Hasher};
-    ///
     /// use evaluate::Case;
     ///
-    /// // In an eval, the text a subject reads from a file.
-    /// let lesson = "# Vectors\n\nA vector has a length and a direction.";
-    /// let mut hasher = DefaultHasher::new();
-    /// lesson.hash(&mut hasher);
-    ///
-    /// let case = Case::<&str>::new("vectors", "lessons/vectors.md")
-    ///     .with_version(format!("{:x}", hasher.finish()));
+    /// // The subject reads the lesson from the file; the version is a hash of its text.
+    /// let case = Case::<&str>::new("vectors", "lessons/vectors.md").with_version("9f2c1e07");
+    /// assert_eq!(case.version.as_deref(), Some("9f2c1e07"));
     /// ```
     #[must_use]
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
