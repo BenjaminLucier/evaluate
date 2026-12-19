@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use crate::judge::split_reply;
+use crate::judge::{split_reply, verdict_word};
 use crate::{Case, Context, Error, Judge, Score, Scorer};
 
 /// Has a [`Judge`] compare the output with another answer to the same input, and say which meets
@@ -110,7 +110,7 @@ impl<J: Judge> Pairwise<J> {
     async fn ask(&self, prompt: &str) -> Result<(Pick, String), Error> {
         let reply = self.judge.ask(prompt).await?;
         let (reason, last) = split_reply(&reply);
-        let word = last.trim_matches(|c: char| !c.is_alphanumeric());
+        let word = verdict_word(last);
         let word = strip_prefix_ignoring_case(word, "answer ").unwrap_or(word);
         let pick = if word.eq_ignore_ascii_case("a") {
             Pick::A

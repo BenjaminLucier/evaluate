@@ -96,6 +96,8 @@ async fn main() -> Result<(), Error> {
         ["q01", "q07", "q13", "q19", "q31", "q37"]
     );
     assert_eq!(correct.better_cases(), [] as [String; 0]);
+    // Each went from pass to fail.
+    assert_eq!(correct.newly_failing(), correct.worse_cases());
 
     // `tokens`: 22.7% fewer, and surely not chance.
     let tokens = &comparison.metrics()[0];

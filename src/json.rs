@@ -20,6 +20,8 @@ struct SavedCase<I, E> {
     tags: Vec<String>,
     #[serde(default)]
     group: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
 }
 
 /// The format of saved reports and runs. Goes up when an older `read_json` couldn't read a newer
@@ -63,6 +65,9 @@ struct SavedRun<S, O> {
     // Reports from before 0.0.18 have no groups.
     #[serde(default = "none", skip_serializing_if = "Option::is_none")]
     group: Option<S>,
+    // Reports from before 0.0.25 have no case versions.
+    #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    case_version: Option<S>,
     trial: usize,
     duration: Duration,
     output: SavedOutput<S, O>,
@@ -96,7 +101,7 @@ enum SavedOutcome<S> {
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 impl<I: DeserializeOwned, E: DeserializeOwned> Case<I, E> {
     /// Reads cases from JSONL: one JSON object per line, with an `id`, an `input` and optionally
-    /// `expected`, `tags` and `group`. Blank lines are skipped.
+    /// `expected`, `tags`, `group` and `version`. Blank lines are skipped.
     ///
     /// Reads everything before parsing, so a [`File`](std::fs::File) needs no buffering.
     ///
@@ -132,6 +137,7 @@ impl<I: DeserializeOwned, E: DeserializeOwned> Case<I, E> {
                     expected: case.expected,
                     tags: case.tags,
                     group: case.group,
+                    version: case.version,
                 })
             })
             .collect()
@@ -292,6 +298,7 @@ fn save_run<O>(run: &Run<O>) -> SavedRun<&str, &O> {
         case_id: run.case_id(),
         tags: texts(run.tags()),
         group: run.group(),
+        case_version: run.version(),
         trial: run.trial(),
         duration: run.duration(),
         output: match run.output() {
@@ -338,6 +345,7 @@ fn load_run<O>(run: SavedRun<String, O>, names: &Arc<Names>) -> Result<Run<O>, E
         case_id: run.case_id,
         tags: run.tags,
         group: run.group,
+        version: run.case_version,
         trial: run.trial,
         duration: run.duration,
         output: match run.output {

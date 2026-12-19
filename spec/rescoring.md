@@ -13,7 +13,8 @@ outputs, and the result is a new report.
 ## Rules
 - The subject isn't called.
 - Every scorer of the eval runs. The report's old scores are dropped.
-- Runs keep their output, trial and duration. A run whose subject failed stays an error.
+- Runs keep their output, trial, duration and case version. A run whose subject failed stays an
+  error.
 - The eval and the report need the same case ids. Otherwise nothing is scored.
 - Expected values and tags come from the eval's cases, so they can change.
 - The result has the old report's metadata, not the eval's.

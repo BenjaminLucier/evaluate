@@ -112,7 +112,7 @@ pub use context::Context;
 pub use error::Error;
 pub use eval::Eval;
 pub use gate::{Breach, Breaches, Gate};
-pub use judge::{Judge, Rubric};
+pub use judge::{Debugged, Judge, Rubric, Show};
 pub use jury::Jury;
 pub use lists::{Overlap, ToolCalls};
 pub use metric::{Measured, MetricReport};

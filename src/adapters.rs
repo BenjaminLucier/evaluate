@@ -51,7 +51,9 @@ where
 /// Has `scorer` judge one part of the output instead of all of it.
 ///
 /// This is for subjects that return a struct, such as an agent's answer with the tools it called.
-/// The closure needs its argument's type.
+/// The closure needs its argument's type, and has to be written inside the call: a closure bound
+/// with `let` first can't return a borrow of its argument in Rust, so a part used by several
+/// scorers is a `fn` instead.
 ///
 /// ```
 /// use evaluate::{Case, Contains, Eval, on};

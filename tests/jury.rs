@@ -94,3 +94,17 @@ fn the_judges_are_asked_at_the_same_time() {
     block_on(Jury::new([&judge, &judge, &judge]).ask("prompt")).unwrap();
     assert_eq!(most.get(), 3);
 }
+
+#[test]
+fn a_labelled_verdict_votes_with_a_bare_one() {
+    let reply = block_on(
+        jury(&[
+            Some("Kind.\nVerdict: PASS"),
+            Some("Rude.\nFAIL"),
+            Some("Warm.\nPASS"),
+        ])
+        .ask("prompt"),
+    )
+    .unwrap();
+    assert_eq!(reply, "2 of 3 judges agreed.\nKind.\nWarm.\nVerdict: PASS");
+}

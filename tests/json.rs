@@ -49,7 +49,7 @@ fn report() -> Report<String> {
         .map(|input| Case::new(input, input).with_expected("Paris").with_tag("x"))
         .map(|case| match case.input {
             "unscorable" | "down" => case,
-            _ => case.with_group("paris"),
+            _ => case.with_group("paris").with_version("v2"),
         });
     let eval = Eval::new(cases, subject)
         .scorer(ExactMatch)
@@ -64,7 +64,7 @@ fn report() -> Report<String> {
 #[test]
 fn cases_are_read_in_order_and_blank_lines_are_skipped() {
     let jsonl = r#"
-{"id": "a", "input": "one", "expected": "1", "tags": ["x", "y"], "group": "g"}
+{"id": "a", "input": "one", "expected": "1", "tags": ["x", "y"], "group": "g", "version": "3"}
 
 {"id": "b", "input": "two"}
 {"id": "c", "input": "three", "expected": null}"#;
@@ -77,7 +77,8 @@ fn cases_are_read_in_order_and_blank_lines_are_skipped() {
                 .with_expected(text("1"))
                 .with_tag("x")
                 .with_tag("y")
-                .with_group("g"),
+                .with_group("g")
+                .with_version("3"),
             Case::new("b", text("two")),
             Case::new("c", text("three")),
         ]
@@ -226,6 +227,7 @@ fn logged_runs_read_back_and_make_the_same_report() {
                 run.trial(),
                 run.tags().to_vec(),
                 run.group().map(str::to_owned),
+                run.version().map(str::to_owned),
                 output,
                 outcomes,
             )
@@ -234,6 +236,7 @@ fn logged_runs_read_back_and_make_the_same_report() {
     };
     assert_eq!(without_duration(&runs), without_duration(report.runs()));
     assert_eq!(runs[0].metrics(), [Some(1.0 / 3.0)]);
+    assert_eq!(runs[0].version(), Some("v2"));
     assert_eq!(Run::<String>::read_jsonl(&b""[..]).unwrap(), []);
 }
 

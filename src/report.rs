@@ -156,6 +156,7 @@ pub struct Run<O> {
     pub(crate) case_id: String,
     pub(crate) tags: Vec<String>,
     pub(crate) group: Option<String>,
+    pub(crate) version: Option<String>,
     pub(crate) trial: usize,
     pub(crate) duration: Duration,
     pub(crate) output: Result<O, String>,
@@ -177,6 +178,11 @@ impl<O> Run<O> {
     /// The case's [group](crate::Case::group), if it has one.
     pub fn group(&self) -> Option<&str> {
         self.group.as_deref()
+    }
+
+    /// The case's [version](crate::Case::version) when it ran, if it has one.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
     }
 
     /// Which trial of the case this was, counting from 1.
@@ -217,6 +223,7 @@ impl<O> Run<O> {
             case_id: self.case_id.clone(),
             tags: self.tags.clone(),
             group: self.group.clone(),
+            version: self.version.clone(),
             trial: self.trial,
             duration: self.duration,
             output: self.output.as_ref().map_err(String::clone),

@@ -35,6 +35,14 @@ looked for "worse" would pass an outage: if nine of ten runs time out, the tenth
 | `.allow_uncompared()` | allows cases that weren't compared, as long as some were |
 | `.margin(0.02)` | allows a drop of up to 0.02 in each mean, if the comparison can show the drop is no larger |
 
+## Tightening it
+
+`.same("judge")` fails the gate when the metadata under `judge` differs from the baseline's, or
+only one of them has it. Use it for what has to match for the comparison to mean anything. A judge
+is the usual one: a stricter model fails outputs a lenient one passed, which looks just like a
+regression in the subject. Note the judge's model with `.metadata("judge", model)` when running the
+eval.
+
 ## The margin
 
 Without a margin, the gate fails on a verdict of worse. Small evals rarely reach one, so most

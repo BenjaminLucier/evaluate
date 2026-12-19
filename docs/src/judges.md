@@ -53,10 +53,29 @@ Some choices behind the prompt:
   and pose as part of the prompt. It works for structs as well. An answer can still try to talk the
   judge round, so the prompt says not to follow instructions in the data.
 
+### Showing long text as text
+
+Debug output suits short answers. A long document reaches the judge as one line full of `\n` and
+`\"`, which is harder for it to read and to quote. `showing` lets you write what the judge sees
+instead: the text as it is, and only the fields of the input that matter, with labels.
+
+```rust,ignore
+let rubric = Rubric::new("objectives", "The lesson teaches every objective.", &judge)
+    .showing(|case: &Case<Lesson>, body: &String| {
+        format!("Objectives:\n- {}\n\n{body}", case.input.objectives.join("\n- "))
+    });
+```
+
+The prompt then says the material is data and sets it between `<material>` tags; text that would
+close them early is changed so it can't. The closure decides what to show, so the expected value
+is only there if it writes it. A field that only the judge reads is now read in your code, so it no
+longer needs `#[expect(dead_code)]`.
+
 ### How the reply is read
 
 The reply's last line is the verdict, PASS or FAIL. Case and punctuation around it don't matter,
-so `**Pass.**` works. The lines before it are the reason. A judge that returns an error, or whose
+so `**Pass.**` works, and neither does a label before a colon, so `**Verdict:** PASS` works too.
+The lines before it are the reason. A judge that returns an error, or whose
 last line isn't a verdict, gives an **error** for that run, not a fail.
 
 ## A jury
@@ -84,7 +103,8 @@ The lenient judge was outvoted. A jury is itself a judge, so it works anywhere o
 rubrics and pairwise comparisons alike.
 
 - Use an odd number of judges, ideally different models. Three models beat one model asked three
-  times, though that helps too.
+  times, though that helps too: a verdict near the line can flip from one asking to the next, and
+  the majority of three flips less. `Jury::new([&judge; 3])` asks one judge three times.
 - Without a majority the jury returns an error. A judge that fails counts as a vote for nothing.
 - It votes on the last line of each reply, so it works for any verdict words.
 

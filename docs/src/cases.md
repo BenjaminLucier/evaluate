@@ -21,6 +21,7 @@ let case = Case::new("france", "What is the capital of France?")
 | `expected` | What a good output looks like, for scorers that need it. Optional. |
 | `tags` | Labels for slicing the report and choosing which scorers apply. |
 | `group` | Marks cases that aren't independent of each other. Optional. |
+| `version` | What the case's content was, so that [resuming](saving.md#what-isnt-noticed) redoes only the cases that changed. Optional. |
 
 The fields are public, so you can also build a case as a struct literal or change one in place.
 

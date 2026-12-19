@@ -30,6 +30,11 @@ pub struct Case<I, E = ()> {
     /// then count each group once instead of each case, since such cases tell less than as many
     /// unrelated ones. `None` is a group of its own.
     pub group: Option<String>,
+    /// What the case's content was when it ran, such as a hash of its input or of a file the
+    /// subject reads. [Resuming](crate::Eval::resume) runs a case again when its version differs
+    /// from its earlier run's, so an eval over edited cases redoes only those. `None` is a version
+    /// too.
+    pub version: Option<String>,
 }
 
 impl<I, E> Case<I, E> {
@@ -41,6 +46,7 @@ impl<I, E> Case<I, E> {
             expected: None,
             tags: Vec::new(),
             group: None,
+            version: None,
         }
     }
 
@@ -55,6 +61,27 @@ impl<I, E> Case<I, E> {
     #[must_use]
     pub fn with_group(mut self, group: impl Into<String>) -> Self {
         self.group = Some(group.into());
+        self
+    }
+
+    /// Sets the [version](Self::version).
+    ///
+    /// ```
+    /// use std::hash::{DefaultHasher, Hash, Hasher};
+    ///
+    /// use evaluate::Case;
+    ///
+    /// // In an eval, the text a subject reads from a file.
+    /// let lesson = "# Vectors\n\nA vector has a length and a direction.";
+    /// let mut hasher = DefaultHasher::new();
+    /// lesson.hash(&mut hasher);
+    ///
+    /// let case = Case::<&str>::new("vectors", "lessons/vectors.md")
+    ///     .with_version(format!("{:x}", hasher.finish()));
+    /// ```
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
         self
     }
 

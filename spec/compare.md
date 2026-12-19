@@ -38,6 +38,12 @@ Metrics are compared the same way, but go higher or lower instead of better or w
 - The same two reports always give the same p-value.
 - A case that the scorer applies to in either report, but that isn't scored in both, is listed as
   not compared.
+- A case is newly failing for a scorer when it passed in every scored run of the baseline and
+  failed in at least one of the report's. Newly failing cases are usually among the worse ones; the summary
+  lists them first and leaves them out of its list of the other worse cases.
+- The summary of a whole comparison lists the uncompared cases that most of its scorers and
+  metrics share once, at the end, with how many of them share it. A scorer or metric whose list
+  differs keeps its own. A scorer or metric with nothing to compare has no list.
 - Metadata that differs between the reports is listed.
 - A metric is compared on the cases that have a value in both reports. Cases with a value in only
   one are listed as not compared.

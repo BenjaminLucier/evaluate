@@ -24,6 +24,7 @@ pub struct Gate {
     errors: f64,
     margin: Option<f64>,
     uncompared: bool,
+    same: Vec<String>,
 }
 
 impl Default for Gate {
@@ -39,6 +40,7 @@ impl Gate {
             errors: 0.0,
             margin: None,
             uncompared: false,
+            same: Vec::new(),
         }
     }
 
@@ -72,15 +74,47 @@ impl Gate {
         self
     }
 
-    /// Checks each scorer of the comparison. Metrics aren't checked, since higher can be better or
+    /// Fails when the [metadata](crate::Report::metadata) under `key` differs from the
+    /// baseline's, or only one of them has it. Use it for what has to match for the comparison to
+    /// mean anything, such as the judge's model: a stricter judge looks like worse outputs.
+    ///
+    /// ```
+    /// use evaluate::{Breaches, Gate, Report};
+    ///
+    /// fn check(report: &Report<String>, baseline: &Report<String>) -> Result<(), Breaches> {
+    ///     Gate::new().same("judge").check(&report.compare(baseline))
+    /// }
+    /// ```
+    #[must_use]
+    pub fn same(mut self, key: impl Into<String>) -> Self {
+        self.same.push(key.into());
+        self
+    }
+
+    /// Checks the metadata the gate needs to be the [same](Self::same), then each scorer of the
+    /// comparison. Metrics aren't checked, since higher can be better or
     /// worse.
     ///
     /// # Errors
     ///
-    /// [`Breaches`] listing every way a scorer fell short, in the order of the comparison's
-    /// scorers.
+    /// [`Breaches`] listing every way the comparison fell short: the metadata that differs, in
+    /// the order the gate was given its keys, then the scorers', in the order of the
+    /// comparison's scorers.
     pub fn check(&self, comparison: &Comparison) -> Result<(), Breaches> {
         let mut breaches = Vec::new();
+        for key in &self.same {
+            if let Some(change) = comparison
+                .metadata_changes()
+                .iter()
+                .find(|change| change.key() == key)
+            {
+                breaches.push(Breach::Metadata {
+                    key: key.clone(),
+                    before: change.before().map(str::to_owned),
+                    after: change.after().map(str::to_owned),
+                });
+            }
+        }
         for scorer in comparison.scorers() {
             let name = || scorer.name().to_owned();
             if scorer.cases() == 0 {
@@ -128,10 +162,19 @@ impl Gate {
     }
 }
 
-/// One way a scorer fell short of a [`Gate`].
+/// One way a comparison fell short of a [`Gate`].
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Breach {
+    /// Metadata that the gate needs to be the [same](Gate::same) differs from the baseline's.
+    Metadata {
+        /// The key.
+        key: String,
+        /// The baseline's value, if it has one.
+        before: Option<String>,
+        /// The report's value, if it has one.
+        after: Option<String>,
+    },
     /// The mean went down, by more than chance explains.
     Worse {
         /// The scorer's name.
@@ -176,6 +219,15 @@ pub enum Breach {
 impl fmt::Display for Breach {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Metadata { key, before, after } => {
+                let [before, after] =
+                    [before, after].map(|value| value.as_deref().unwrap_or("not set"));
+                write!(
+                    f,
+                    "metadata {key} differs from the baseline: {before} -> {after}, so the \
+                     scores can't be compared"
+                )
+            }
             Self::Worse { scorer, p_value } => write!(f, "{scorer}: worse (p = {p_value:.4})"),
             Self::PastMargin {
                 scorer,
@@ -204,12 +256,12 @@ impl fmt::Display for Breach {
     }
 }
 
-/// Every way the scorers fell short of a [`Gate`], one per line when printed.
+/// Every way a comparison fell short of a [`Gate`], one per line when printed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Breaches(Vec<Breach>);
 
 impl Breaches {
-    /// The breaches, in the order of the comparison's scorers.
+    /// The breaches: the metadata's, then the scorers' in the order of the comparison's scorers.
     pub fn breaches(&self) -> &[Breach] {
         &self.0
     }
