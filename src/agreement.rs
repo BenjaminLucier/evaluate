@@ -154,7 +154,7 @@ impl Agreement {
         let truth_passes = share(self.both_pass + self.false_fails(), self.n())?;
         let scorer_passes = share(self.both_pass + self.false_passes(), self.n())?;
         let luck = truth_passes * scorer_passes + (1.0 - truth_passes) * (1.0 - scorer_passes);
-        (luck < 1.0).then(|| (accuracy - luck) / (1.0 - luck))
+        (luck < 1.0).then_some((accuracy - luck) / (1.0 - luck))
     }
 
     /// A 95% confidence interval for the [`recall`](Self::recall), also known as sensitivity, as
@@ -192,7 +192,7 @@ impl Agreement {
         let scorer_passes = share(self.both_pass + self.false_passes(), self.n())?;
         let pooled = f64::midpoint(truth_passes, scorer_passes);
         let luck = pooled.powi(2) + (1.0 - pooled).powi(2);
-        (luck < 1.0).then(|| (accuracy - luck) / (1.0 - luck))
+        (luck < 1.0).then_some((accuracy - luck) / (1.0 - luck))
     }
 
     /// The share of answers that are really good, from a scorer that passed `passed` of `n` other
