@@ -172,7 +172,7 @@ impl<L: Ord> Classes<L> {
                 as_f64(self.support(label)) / n * as_f64(given) / n
             })
             .sum();
-        (luck < 1.0).then(|| (accuracy - luck) / (1.0 - luck))
+        (luck < 1.0).then_some((accuracy - luck) / (1.0 - luck))
     }
 
     /// The ids of the cases with a run that got the wrong class, each listed once, in the order of
